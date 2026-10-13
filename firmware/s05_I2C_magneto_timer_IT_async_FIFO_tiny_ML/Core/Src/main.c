@@ -41,7 +41,7 @@
 /* USER CODE BEGIN PD */
 
 #define USER_IIS2MDC_ADDR     (0x1E << 1)
-#define USER_IIS2MDC_WHOAMI   0x4F
+#define USER_IIS2MDC_WHO_AM_I 0x4F
 #define USER_IIS2MDC_CFG_A    0x60
 #define USER_IIS2MDC_CFG_C    0x62
 #define USER_IIS2MDC_OUTX_L   0x68
@@ -54,12 +54,12 @@
 #define USER_STATE_TRAIN      1
 #define USER_STATE_PREDICT    2
 
-#define USER_N_TRAIN          400
+#define USER_TRAIN_SAMPLES    400
 #define USER_EPOCHS           100
 #define USER_LR               0.05f
-#define USER_THR_MARGIN       2.0f
-#define USER_SCALE            0.5f
-#define USER_INFER_EVERY      20
+#define USER_THR_FACTOR       2.0f
+#define USER_INPUT_SCALE      0.5f
+#define USER_INFER_SAMPLES    20
 
 /* USER CODE END PD */
 
@@ -72,22 +72,22 @@
 
 /* USER CODE BEGIN PV */
 
-uint8_t USER_Raw[6];
+uint8_t          raw_bytes[6];
 
-volatile int16_t USER_Fifo[USER_FIFO_SIZE][3];
-volatile uint8_t USER_Head = 0;
-volatile uint8_t USER_Tail = 0;
+volatile int16_t mag_fifo[USER_FIFO_SIZE][3];
+volatile uint8_t fifo_head = 0;
+volatile uint8_t fifo_tail = 0;
 
-float USER_W1[2][3] = { {  0.5f, -0.3f,  0.2f },
-                        { -0.4f,  0.1f,  0.6f } };
-float USER_B1[2]    =   {  0.0f,  0.0f };
+float            w1[2][3] = { {  0.5f, -0.3f,  0.2f },
+                              { -0.4f,  0.1f,  0.6f } };
+float            b1[2]    =   {  0.0f,  0.0f };
 
-float USER_W2[3][2] = { {  0.3f, -0.2f },
-                        { -0.1f,  0.4f },
-                        {  0.2f,  0.1f } };
-float USER_B2[3]    =   {  0.0f,  0.0f,  0.0f };
+float            w2[3][2] = { {  0.3f, -0.2f },
+                              { -0.1f,  0.4f },
+                              {  0.2f,  0.1f } };
+float            b2[3]    =   {  0.0f,  0.0f,  0.0f };
 
-float USER_Train[USER_N_TRAIN][3];
+float            train_data[USER_TRAIN_SAMPLES][3];
 
 /* USER CODE END PV */
 
@@ -95,7 +95,7 @@ float USER_Train[USER_N_TRAIN][3];
 void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
 
-float USER_NN_Error(float USER_In[3], float USER_Hid[2], float USER_Out[3]);
+float nn_error(float x_in[3], float hidden[2], float x_out[3]);
 
 /* USER CODE END PFP */
 
@@ -113,36 +113,36 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
 
-  uint8_t  USER_WhoAmI = 0;
-  uint8_t  USER_CfgA   = 0x88;
-  uint8_t  USER_CfgC   = 0x10;
-  uint8_t  USER_Key    = 0;
-  uint8_t  USER_State  = USER_STATE_IDLE;
-  uint8_t  USER_Blink  = 0;
-  uint8_t  USER_Label  = 0;
-  uint8_t  USER_Count  = 0;
-  uint8_t  USER_I;
-  uint8_t  USER_J;
-  uint8_t  USER_K;
+  uint8_t  who_am_i       = 0;
+  uint8_t  config_a_value = 0x88;
+  uint8_t  config_c_value = 0x10;
+  uint8_t  key            = 0;
+  uint8_t  state          = USER_STATE_IDLE;
+  uint8_t  blink_count    = 0;
+  uint8_t  label          = 0;
+  uint8_t  infer_count    = 0;
+  uint8_t  i;
+  uint8_t  j;
+  uint8_t  k;
 
-  uint16_t USER_NTrain = 0;
-  uint16_t USER_Ep;
-  uint16_t USER_S;
+  uint16_t train_count    = 0;
+  uint16_t epoch;
+  uint16_t s;
 
-  float    USER_X[3];
-  float    USER_Xn[3];
-  float    USER_Mean[3] = { 0.0f, 0.0f, 0.0f };
-  float    USER_H[2];
-  float    USER_Y[3];
-  float    USER_Dy[3];
-  float    USER_Dz;
-  float    USER_Err     = 0.0f;
-  float    USER_Max     = 0.0f;
-  float    USER_Thr     = 0.0f;
-  float    USER_Score   = 0.0f;
-  float    USER_Sum[3]  = { 0.0f, 0.0f, 0.0f };
+  float    mag_x[3];
+  float    mag_norm[3];
+  float    train_mean[3]  = { 0.0f, 0.0f, 0.0f };
+  float    hidden[2];
+  float    recon[3];
+  float    grad_out[3];
+  float    grad_hidden;
+  float    err            = 0.0f;
+  float    err_max        = 0.0f;
+  float    thr            = 0.0f;
+  float    score          = 0.0f;
+  float    mag_sum[3]     = { 0.0f, 0.0f, 0.0f };
 
-  char     USER_Buffer[128];
+  char     uart_text[128];
 
   /* USER CODE END 1 */
 
@@ -169,31 +169,31 @@ int main(void)
   MX_TIM6_Init();
   /* USER CODE BEGIN 2 */
 
-  snprintf(USER_Buffer, sizeof(USER_Buffer), "\r\nSYSCLK = %lu Hz\r\n",
+  snprintf(uart_text, sizeof(uart_text), "\r\nSYSCLK = %lu Hz\r\n",
            SystemCoreClock);
-  HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                    strlen(USER_Buffer), HAL_MAX_DELAY);
+  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                    strlen(uart_text), HAL_MAX_DELAY);
 
   HAL_Delay(100);
 
-  HAL_I2C_Mem_Read(&hi2c2, USER_IIS2MDC_ADDR, USER_IIS2MDC_WHOAMI,
-                   I2C_MEMADD_SIZE_8BIT, &USER_WhoAmI, 1, 100);
+  HAL_I2C_Mem_Read(&hi2c2, USER_IIS2MDC_ADDR, USER_IIS2MDC_WHO_AM_I,
+                   I2C_MEMADD_SIZE_8BIT, &who_am_i, 1, 100);
 
-  snprintf(USER_Buffer, sizeof(USER_Buffer),
+  snprintf(uart_text, sizeof(uart_text),
            "\r\n\r\nIIS2MDC WHO_AM_I = 0x%02X (default 0x40)\r\n",
-           USER_WhoAmI);
-  HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                    strlen(USER_Buffer), HAL_MAX_DELAY);
+           who_am_i);
+  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                    strlen(uart_text), HAL_MAX_DELAY);
 
   HAL_I2C_Mem_Write(&hi2c2, USER_IIS2MDC_ADDR, USER_IIS2MDC_CFG_A,
-                    I2C_MEMADD_SIZE_8BIT, &USER_CfgA, 1, 100);
+                    I2C_MEMADD_SIZE_8BIT, &config_a_value, 1, 100);
   HAL_I2C_Mem_Write(&hi2c2, USER_IIS2MDC_ADDR, USER_IIS2MDC_CFG_C,
-                    I2C_MEMADD_SIZE_8BIT, &USER_CfgC, 1, 100);
+                    I2C_MEMADD_SIZE_8BIT, &config_c_value, 1, 100);
 
-  snprintf(USER_Buffer, sizeof(USER_Buffer),
+  snprintf(uart_text, sizeof(uart_text),
            "IDLE: press 's' on the keyboard to start MACHINE LEARNING\r\n");
-  HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                    strlen(USER_Buffer), HAL_MAX_DELAY);
+  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                    strlen(uart_text), HAL_MAX_DELAY);
 
   HAL_TIM_Base_Start_IT(&htim6);
 
@@ -207,220 +207,220 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 
-    if (USER_Tail != USER_Head)
+    if (fifo_tail != fifo_head)
     {
-      USER_X[0] = USER_Fifo[USER_Tail][0] * USER_MAG_G_PER_LSB;
-      USER_X[1] = USER_Fifo[USER_Tail][1] * USER_MAG_G_PER_LSB;
-      USER_X[2] = USER_Fifo[USER_Tail][2] * USER_MAG_G_PER_LSB;
-      USER_Tail = (USER_Tail + 1) % USER_FIFO_SIZE;
+      mag_x[0]  = mag_fifo[fifo_tail][0] * USER_MAG_G_PER_LSB;
+      mag_x[1]  = mag_fifo[fifo_tail][1] * USER_MAG_G_PER_LSB;
+      mag_x[2]  = mag_fifo[fifo_tail][2] * USER_MAG_G_PER_LSB;
+      fifo_tail = (fifo_tail + 1) % USER_FIFO_SIZE;
 
       /* IDLE */
-      if (USER_State == USER_STATE_IDLE)
+      if (state == USER_STATE_IDLE)
       {
-        USER_Blink++;
-        if (USER_Blink >= 10)
+        blink_count++;
+        if (blink_count >= 10)
         {
-          USER_Blink = 0;
+          blink_count = 0;
           HAL_GPIO_TogglePin(LED2_GPIO_Port, LED2_Pin);
         }
       }
 
       /* TRAIN */
-      else if (USER_State == USER_STATE_TRAIN)
+      else if (state == USER_STATE_TRAIN)
       {
-        USER_Blink++;
-        if (USER_Blink >= 10)
+        blink_count++;
+        if (blink_count >= 10)
         {
-          USER_Blink = 0;
+          blink_count = 0;
           HAL_GPIO_TogglePin(LED2_GPIO_Port, LED2_Pin);
         }
 
-        USER_Train[USER_NTrain][0] = USER_X[0];
-        USER_Train[USER_NTrain][1] = USER_X[1];
-        USER_Train[USER_NTrain][2] = USER_X[2];
-        USER_NTrain++;
+        train_data[train_count][0] = mag_x[0];
+        train_data[train_count][1] = mag_x[1];
+        train_data[train_count][2] = mag_x[2];
+        train_count++;
 
-        if ((USER_NTrain % (USER_N_TRAIN / 10)) == 0)
+        if ((train_count % (USER_TRAIN_SAMPLES / 10)) == 0)
         {
-          uint8_t USER_Pct     = (USER_NTrain * 100) / USER_N_TRAIN;
-          uint8_t USER_Hash    = USER_Pct / 10;
-          char    USER_Bar[11] = "          ";
+          uint8_t pct     = (train_count * 100) / USER_TRAIN_SAMPLES;
+          uint8_t n_hash  = pct / 10;
+          char    bar[11] = "          ";
 
-          for (USER_I = 0; USER_I < USER_Hash; USER_I++)
+          for (i = 0; i < n_hash; i++)
           {
-            USER_Bar[USER_I] = '#';
+            bar[i] = '#';
           }
 
-          snprintf(USER_Buffer, sizeof(USER_Buffer),
-                   "\rDATA COLLECTION: [%s] %d%%", USER_Bar, USER_Pct);
-          HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                            strlen(USER_Buffer), HAL_MAX_DELAY);
+          snprintf(uart_text, sizeof(uart_text),
+                   "\rDATA COLLECTION: [%s] %d%%", bar, pct);
+          HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                            strlen(uart_text), HAL_MAX_DELAY);
         }
 
-        if (USER_NTrain == USER_N_TRAIN)
+        if (train_count == USER_TRAIN_SAMPLES)
         {
-          snprintf(USER_Buffer, sizeof(USER_Buffer),
-                   "\r\nDATASET: %d samples\r\n\r\n", USER_NTrain);
-          HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                            strlen(USER_Buffer), HAL_MAX_DELAY);
+          snprintf(uart_text, sizeof(uart_text),
+                   "\r\nDATASET: %d samples\r\n\r\n", train_count);
+          HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                            strlen(uart_text), HAL_MAX_DELAY);
 
-          for (USER_I = 0; USER_I < 3; USER_I++)
+          for (i = 0; i < 3; i++)
           {
-            for (USER_S = 0; USER_S < USER_N_TRAIN; USER_S++)
+            for (s = 0; s < USER_TRAIN_SAMPLES; s++)
             {
-              USER_Mean[USER_I] += USER_Train[USER_S][USER_I];
+              train_mean[i] += train_data[s][i];
             }
-            USER_Mean[USER_I] = USER_Mean[USER_I] / USER_N_TRAIN;
+            train_mean[i] = train_mean[i] / USER_TRAIN_SAMPLES;
 
-            for (USER_S = 0; USER_S < USER_N_TRAIN; USER_S++)
+            for (s = 0; s < USER_TRAIN_SAMPLES; s++)
             {
-              USER_Train[USER_S][USER_I] =
-                (USER_Train[USER_S][USER_I] - USER_Mean[USER_I]) / USER_SCALE;
+              train_data[s][i] =
+                (train_data[s][i] - train_mean[i]) / USER_INPUT_SCALE;
             }
           }
 
-          for (USER_Ep = 0; USER_Ep < USER_EPOCHS; USER_Ep++)
+          for (epoch = 0; epoch < USER_EPOCHS; epoch++)
           {
-            for (USER_S = 0; USER_S < USER_N_TRAIN; USER_S++)
+            for (s = 0; s < USER_TRAIN_SAMPLES; s++)
             {
-              USER_NN_Error(USER_Train[USER_S], USER_H, USER_Y);
+              nn_error(train_data[s], hidden, recon);
 
-              for (USER_K = 0; USER_K < 3; USER_K++)
+              for (k = 0; k < 3; k++)
               {
-                USER_Dy[USER_K] =
-                  2.0f * (USER_Y[USER_K] - USER_Train[USER_S][USER_K]);
+                grad_out[k] =
+                  2.0f * (recon[k] - train_data[s][k]);
               }
 
-              for (USER_J = 0; USER_J < 2; USER_J++)
+              for (j = 0; j < 2; j++)
               {
-                USER_Dz = (USER_Dy[0] * USER_W2[0][USER_J]
-                         + USER_Dy[1] * USER_W2[1][USER_J]
-                         + USER_Dy[2] * USER_W2[2][USER_J])
-                         * (1.0f - USER_H[USER_J] * USER_H[USER_J]);
+                grad_hidden = (grad_out[0] * w2[0][j]
+                             + grad_out[1] * w2[1][j]
+                             + grad_out[2] * w2[2][j])
+                             * (1.0f - hidden[j] * hidden[j]);
 
-                for (USER_I = 0; USER_I < 3; USER_I++)
+                for (i = 0; i < 3; i++)
                 {
-                  USER_W1[USER_J][USER_I] -=
-                    USER_LR * USER_Dz * USER_Train[USER_S][USER_I];
+                  w1[j][i] -=
+                    USER_LR * grad_hidden * train_data[s][i];
                 }
-                USER_B1[USER_J] -= USER_LR * USER_Dz;
+                b1[j] -= USER_LR * grad_hidden;
               }
 
-              for (USER_K = 0; USER_K < 3; USER_K++)
+              for (k = 0; k < 3; k++)
               {
-                for (USER_J = 0; USER_J < 2; USER_J++)
+                for (j = 0; j < 2; j++)
                 {
-                  USER_W2[USER_K][USER_J] -=
-                    USER_LR * USER_Dy[USER_K] * USER_H[USER_J];
+                  w2[k][j] -=
+                    USER_LR * grad_out[k] * hidden[j];
                 }
-                USER_B2[USER_K] -= USER_LR * USER_Dy[USER_K];
+                b2[k] -= USER_LR * grad_out[k];
               }
             }
 
-            if (((USER_Ep + 1) % (USER_EPOCHS / 10)) == 0)
+            if (((epoch + 1) % (USER_EPOCHS / 10)) == 0)
             {
-              uint8_t USER_Pct     = ((USER_Ep + 1) * 100) / USER_EPOCHS;
-              uint8_t USER_Hash    = USER_Pct / 10;
-              char    USER_Bar[11] = "          ";
+              uint8_t pct     = ((epoch + 1) * 100) / USER_EPOCHS;
+              uint8_t n_hash  = pct / 10;
+              char    bar[11] = "          ";
 
-              for (USER_I = 0; USER_I < USER_Hash; USER_I++)
+              for (i = 0; i < n_hash; i++)
               {
-                USER_Bar[USER_I] = '#';
+                bar[i] = '#';
               }
 
-              snprintf(USER_Buffer, sizeof(USER_Buffer),
-                       "\rMODEL TRAINING: [%s] %d%%", USER_Bar, USER_Pct);
-              HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                                strlen(USER_Buffer), HAL_MAX_DELAY);
+              snprintf(uart_text, sizeof(uart_text),
+                       "\rMODEL TRAINING: [%s] %d%%", bar, pct);
+              HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                                strlen(uart_text), HAL_MAX_DELAY);
             }
           }
 
-          snprintf(USER_Buffer, sizeof(USER_Buffer),
+          snprintf(uart_text, sizeof(uart_text),
                    "\r\n\r\nMODEL INFERENCE:\r\n\r\n");
-          HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                            strlen(USER_Buffer), HAL_MAX_DELAY);
+          HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                            strlen(uart_text), HAL_MAX_DELAY);
 
-          USER_Max = 0.0f;
-          for (USER_S = 0; USER_S < USER_N_TRAIN; USER_S++)
+          err_max = 0.0f;
+          for (s = 0; s < USER_TRAIN_SAMPLES; s++)
           {
-            USER_Err = USER_NN_Error(USER_Train[USER_S], USER_H, USER_Y);
-            if (USER_Err > USER_Max)
+            err = nn_error(train_data[s], hidden, recon);
+            if (err > err_max)
             {
-              USER_Max = USER_Err;
+              err_max = err;
             }
           }
-          USER_Thr = USER_THR_MARGIN * USER_Max;
+          thr = USER_THR_FACTOR * err_max;
 
-          USER_State = USER_STATE_PREDICT;
+          state = USER_STATE_PREDICT;
         }
       }
 
       /* PREDICT */
       else
       {
-        for (USER_I = 0; USER_I < 3; USER_I++)
+        for (i = 0; i < 3; i++)
         {
-          USER_Sum[USER_I] += USER_X[USER_I];
+          mag_sum[i] += mag_x[i];
         }
-        USER_Count++;
+        infer_count++;
 
-        if (USER_Count >= USER_INFER_EVERY)
+        if (infer_count >= USER_INFER_SAMPLES)
         {
-          for (USER_I = 0; USER_I < 3; USER_I++)
+          for (i = 0; i < 3; i++)
           {
-            USER_X[USER_I]   = USER_Sum[USER_I] / USER_INFER_EVERY;
-            USER_Sum[USER_I] = 0.0f;
+            mag_x[i]   = mag_sum[i] / USER_INFER_SAMPLES;
+            mag_sum[i] = 0.0f;
           }
-          USER_Count = 0;
+          infer_count = 0;
 
-          for (USER_I = 0; USER_I < 3; USER_I++)
+          for (i = 0; i < 3; i++)
           {
-            USER_Xn[USER_I] = (USER_X[USER_I] - USER_Mean[USER_I]) / USER_SCALE;
-          }
-
-          USER_Err   = USER_NN_Error(USER_Xn, USER_H, USER_Y);
-          USER_Score = 100.0f * USER_Err / USER_Thr;
-          if (USER_Score > 999.0f)
-          {
-            USER_Score = 999.0f;
+            mag_norm[i] = (mag_x[i] - train_mean[i]) / USER_INPUT_SCALE;
           }
 
-          if (USER_Err < USER_Thr)
+          err   = nn_error(mag_norm, hidden, recon);
+          score = 100.0f * err / thr;
+          if (score > 999.0f)
           {
-            USER_Label = 1;
+            score = 999.0f;
+          }
+
+          if (err < thr)
+          {
+            label = 1;
             HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_SET);
             HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_RESET);
           }
           else
           {
-            USER_Label = 0;
+            label = 0;
             HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_RESET);
             HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_SET);
           }
 
-          snprintf(USER_Buffer, sizeof(USER_Buffer),
+          snprintf(uart_text, sizeof(uart_text),
                    "x %6d y %6d z %6d mG | score %4d | %d          \r\n",
-                   (int)(USER_X[0] * 1000.0f), (int)(USER_X[1] * 1000.0f),
-                   (int)(USER_X[2] * 1000.0f), (int)USER_Score, USER_Label);
-          HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                            strlen(USER_Buffer), HAL_MAX_DELAY);
+                   (int)(mag_x[0] * 1000.0f), (int)(mag_x[1] * 1000.0f),
+                   (int)(mag_x[2] * 1000.0f), (int)score, label);
+          HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                            strlen(uart_text), HAL_MAX_DELAY);
         }
       }
     }
 
-    if (USER_State == USER_STATE_IDLE)
+    if (state == USER_STATE_IDLE)
     {
-      if (HAL_UART_Receive(&huart2, &USER_Key, 1, 0) == HAL_OK)
+      if (HAL_UART_Receive(&huart2, &key, 1, 0) == HAL_OK)
       {
-        if (USER_Key == 's')
+        if (key == 's')
         {
-          USER_State = USER_STATE_TRAIN;
+          state = USER_STATE_TRAIN;
           HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_SET);
 
-          snprintf(USER_Buffer, sizeof(USER_Buffer),
+          snprintf(uart_text, sizeof(uart_text),
                    "\r\nDATA COLLECTION: [          ] 0%%");
-          HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                            strlen(USER_Buffer), HAL_MAX_DELAY);
+          HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                            strlen(uart_text), HAL_MAX_DELAY);
         }
       }
     }
@@ -489,7 +489,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
   if (htim->Instance == TIM6)
   {
     HAL_I2C_Mem_Read_IT(&hi2c2, USER_IIS2MDC_ADDR, USER_IIS2MDC_OUTX_L,
-                        I2C_MEMADD_SIZE_8BIT, USER_Raw, 6);
+                        I2C_MEMADD_SIZE_8BIT, raw_bytes, 6);
   }
 }
 
@@ -497,43 +497,43 @@ void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
 {
   if (hi2c->Instance == I2C2)
   {
-    uint8_t USER_Next = (USER_Head + 1) % USER_FIFO_SIZE;
+    uint8_t fifo_next = (fifo_head + 1) % USER_FIFO_SIZE;
 
-    if (USER_Next != USER_Tail)
+    if (fifo_next != fifo_tail)
     {
-      USER_Fifo[USER_Head][0] = (int16_t)((USER_Raw[1] << 8) | USER_Raw[0]);
-      USER_Fifo[USER_Head][1] = (int16_t)((USER_Raw[3] << 8) | USER_Raw[2]);
-      USER_Fifo[USER_Head][2] = (int16_t)((USER_Raw[5] << 8) | USER_Raw[4]);
-      USER_Head = USER_Next;
+      mag_fifo[fifo_head][0] = (int16_t)((raw_bytes[1] << 8) | raw_bytes[0]);
+      mag_fifo[fifo_head][1] = (int16_t)((raw_bytes[3] << 8) | raw_bytes[2]);
+      mag_fifo[fifo_head][2] = (int16_t)((raw_bytes[5] << 8) | raw_bytes[4]);
+      fifo_head              = fifo_next;
     }
   }
 }
 
-float USER_NN_Error(float USER_In[3], float USER_Hid[2], float USER_Out[3])
+float nn_error(float x_in[3], float hidden[2], float x_out[3])
 {
-  uint8_t USER_J;
-  uint8_t USER_K;
-  float   USER_E = 0.0f;
+  uint8_t j;
+  uint8_t k;
+  float   err = 0.0f;
 
-  for (USER_J = 0; USER_J < 2; USER_J++)
+  for (j = 0; j < 2; j++)
   {
-    USER_Hid[USER_J] = tanhf(USER_W1[USER_J][0] * USER_In[0]
-                           + USER_W1[USER_J][1] * USER_In[1]
-                           + USER_W1[USER_J][2] * USER_In[2]
-                           + USER_B1[USER_J]);
+    hidden[j] = tanhf(w1[j][0] * x_in[0]
+                    + w1[j][1] * x_in[1]
+                    + w1[j][2] * x_in[2]
+                    + b1[j]);
   }
 
-  for (USER_K = 0; USER_K < 3; USER_K++)
+  for (k = 0; k < 3; k++)
   {
-    USER_Out[USER_K] = USER_W2[USER_K][0] * USER_Hid[0]
-                     + USER_W2[USER_K][1] * USER_Hid[1]
-                     + USER_B2[USER_K];
+    x_out[k] = w2[k][0] * hidden[0]
+             + w2[k][1] * hidden[1]
+             + b2[k];
 
-    USER_E += (USER_Out[USER_K] - USER_In[USER_K])
-            * (USER_Out[USER_K] - USER_In[USER_K]);
+    err += (x_out[k] - x_in[k])
+         * (x_out[k] - x_in[k]);
   }
 
-  return USER_E;
+  return err;
 }
 
 /* USER CODE END 4 */

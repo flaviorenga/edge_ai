@@ -39,7 +39,7 @@
 /* USER CODE BEGIN PD */
 
 #define USER_STTS22H_ADDR     (0x3F << 1)
-#define USER_STTS22H_WHOAMI   0x01
+#define USER_STTS22H_WHO_AM_I 0x01
 #define USER_STTS22H_CTRL     0x04
 #define USER_STTS22H_TEMP_L   0x06
 
@@ -76,13 +76,13 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
 
-  uint8_t  USER_WhoAmI = 0;
-  uint8_t  USER_Ctrl   = 0x4C;
-  uint8_t  USER_Raw[2];
+  uint8_t  who_am_i       = 0;
+  uint8_t  control_config = 0x4C;
+  uint8_t  raw_bytes[2];
 
-  int16_t  USER_Temp;
+  int16_t  temp_c;
 
-  char     USER_Buffer[64];
+  char     uart_text[64];
 
   /* USER CODE END 1 */
 
@@ -108,24 +108,24 @@ int main(void)
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
 
-  snprintf(USER_Buffer, sizeof(USER_Buffer), "\r\nSYSCLK = %lu Hz\r\n",
+  snprintf(uart_text, sizeof(uart_text), "\r\nSYSCLK = %lu Hz\r\n",
            SystemCoreClock);
-  HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                    strlen(USER_Buffer), HAL_MAX_DELAY);
+  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                    strlen(uart_text), HAL_MAX_DELAY);
 
   HAL_Delay(100);
 
-  HAL_I2C_Mem_Read(&hi2c2, USER_STTS22H_ADDR, USER_STTS22H_WHOAMI,
-                   I2C_MEMADD_SIZE_8BIT, &USER_WhoAmI, 1, 100);
+  HAL_I2C_Mem_Read(&hi2c2, USER_STTS22H_ADDR, USER_STTS22H_WHO_AM_I,
+                   I2C_MEMADD_SIZE_8BIT, &who_am_i, 1, 100);
 
-  snprintf(USER_Buffer, sizeof(USER_Buffer),
+  snprintf(uart_text, sizeof(uart_text),
            "\r\n\r\nSTTS22H WHO_AM_I = 0x%02X (default 0xA0)\r\n\r\n",
-           USER_WhoAmI);
-  HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                    strlen(USER_Buffer), HAL_MAX_DELAY);
+           who_am_i);
+  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                    strlen(uart_text), HAL_MAX_DELAY);
 
   HAL_I2C_Mem_Write(&hi2c2, USER_STTS22H_ADDR, USER_STTS22H_CTRL,
-                    I2C_MEMADD_SIZE_8BIT, &USER_Ctrl, 1, 100);
+                    I2C_MEMADD_SIZE_8BIT, &control_config, 1, 100);
 
   HAL_Delay(50);
 
@@ -140,14 +140,14 @@ int main(void)
     /* USER CODE BEGIN 3 */
 
     if (HAL_I2C_Mem_Read(&hi2c2, USER_STTS22H_ADDR, USER_STTS22H_TEMP_L,
-                         I2C_MEMADD_SIZE_8BIT, USER_Raw, 2, 100) == HAL_OK)
+                         I2C_MEMADD_SIZE_8BIT, raw_bytes, 2, 100) == HAL_OK)
     {
-      USER_Temp = (int16_t)((USER_Raw[1] << 8) | USER_Raw[0]);
+      temp_c = (int16_t)((raw_bytes[1] << 8) | raw_bytes[0]);
 
-      snprintf(USER_Buffer, sizeof(USER_Buffer), "T: %d.%02d C\r\n",
-               USER_Temp / 100, USER_Temp % 100);
-      HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                        strlen(USER_Buffer), HAL_MAX_DELAY);
+      snprintf(uart_text, sizeof(uart_text), "T: %d.%02d C\r\n",
+               temp_c / 100, temp_c % 100);
+      HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                        strlen(uart_text), HAL_MAX_DELAY);
 
       HAL_GPIO_TogglePin(LED1_GPIO_Port, LED1_Pin);
     }

@@ -41,13 +41,17 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 
-#define USER_N_BUF          4096
-#define USER_N_BLK          2048
-#define USER_FS_HZ          200000
-#define USER_CAL_BLOCKS     293
-#define USER_WARM_BLOCKS    49
-#define USER_REPORT_BLOCKS  98
-#define USER_THR_FACTOR     2.0f
+#define USER_BUFFER_SAMPLES   4096
+#define USER_BLOCK_SAMPLES    2048
+#define USER_SAMPLE_RATE_HZ   200000
+#define USER_CALIB_BLOCKS     293
+#define USER_WARMUP_BLOCKS    49
+#define USER_REPORT_BLOCKS    98
+#define USER_THR_ON_FACTOR    2.0f
+#define USER_THR_OFF_FACTOR   1.5f
+
+#define USER_TEST_DELAY_MS    0
+#define USER_ADC_MAX_CODE     16383
 
 /* USER CODE END PD */
 
@@ -60,14 +64,14 @@
 
 /* USER CODE BEGIN PV */
 
-volatile uint16_t   USER_Buf[USER_N_BUF];
+volatile uint16_t   adc_buffer[USER_BUFFER_SAMPLES];
 
-DMA_HandleTypeDef   USER_Hdma;
-DMA_QListTypeDef    USER_Queue;
-DMA_NodeTypeDef     USER_Node;
-DMA_NodeConfTypeDef USER_NodeConf;
+DMA_HandleTypeDef   dma_channel;
+DMA_QListTypeDef    dma_queue;
+DMA_NodeTypeDef     dma_node;
+DMA_NodeConfTypeDef dma_node_config;
 
-volatile uint32_t   USER_Count = 0;
+volatile uint32_t   blocks_ready = 0;
 
 /* USER CODE END PV */
 
@@ -91,32 +95,37 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
 
-  uint8_t  USER_Half;
-  uint8_t  USER_Above  = 0;
+  uint8_t  half_index;
+  uint8_t  in_event            = 0;
 
-  uint16_t USER_I;
+  uint16_t i;
 
-  uint32_t USER_New;
-  uint32_t USER_Done   = 0;
-  uint32_t USER_Off;
-  uint32_t USER_X;
-  uint32_t USER_Sx;
-  uint32_t USER_Evt    = 0;
-  uint32_t USER_CalN   = 0;
-  uint32_t USER_WinN   = 0;
+  uint32_t blocks_now;
+  uint32_t blocks_done         = 0;
+  uint32_t half_offset;
+  uint32_t sample;
+  uint32_t sample_sum;
+  uint32_t event_count         = 0;
+  uint32_t calib_blocks        = 0;
+  uint32_t window_blocks       = 0;
 
-  uint64_t USER_Sxx;
-  uint64_t USER_Var;
+  uint32_t blocks_lost         = 0;
+  uint32_t blocks_late         = 0;
+  uint32_t window_clip_samples = 0;
 
-  float    USER_Rms;
-  float    USER_RmsPk  = 0.0f;
-  float    USER_RmsSum = 0.0f;
-  float    USER_RmsM;
-  float    USER_CalPow = 0.0f;
-  float    USER_Floor  = 0.0f;
-  float    USER_Thr    = 0.0f;
+  uint64_t sample_sq_sum;
+  uint64_t variance_n2;
 
-  char     USER_Buffer[128];
+  float    block_rms;
+  float    window_rms_peak     = 0.0f;
+  float    window_power_sum    = 0.0f;
+  float    window_rms_energy;
+  float    calib_power_sum     = 0.0f;
+  float    noise_floor_rms     = 0.0f;
+  float    thr_on_rms          = 0.0f;
+  float    thr_off_rms         = 0.0f;
+
+  char     uart_text[128];
 
   /* USER CODE END 1 */
 
@@ -145,60 +154,61 @@ int main(void)
 
   __HAL_RCC_GPDMA1_CLK_ENABLE();
 
-  USER_Hdma.Instance                         = GPDMA1_Channel0;
-  USER_Hdma.InitLinkedList.Priority          = DMA_HIGH_PRIORITY;
-  USER_Hdma.InitLinkedList.LinkStepMode      = DMA_LSM_FULL_EXECUTION;
-  USER_Hdma.InitLinkedList.LinkAllocatedPort = DMA_LINK_ALLOCATED_PORT0;
-  USER_Hdma.InitLinkedList.TransferEventMode = DMA_TCEM_BLOCK_TRANSFER;
-  USER_Hdma.InitLinkedList.LinkedListMode    = DMA_LINKEDLIST_CIRCULAR;
-  HAL_DMAEx_List_Init(&USER_Hdma);
+  dma_channel.Instance                         = GPDMA1_Channel0;
+  dma_channel.InitLinkedList.Priority          = DMA_HIGH_PRIORITY;
+  dma_channel.InitLinkedList.LinkStepMode      = DMA_LSM_FULL_EXECUTION;
+  dma_channel.InitLinkedList.LinkAllocatedPort = DMA_LINK_ALLOCATED_PORT0;
+  dma_channel.InitLinkedList.TransferEventMode = DMA_TCEM_BLOCK_TRANSFER;
+  dma_channel.InitLinkedList.LinkedListMode    = DMA_LINKEDLIST_CIRCULAR;
+  HAL_DMAEx_List_Init(&dma_channel);
 
   HAL_NVIC_SetPriority(GPDMA1_Channel0_IRQn, 0, 0);
   HAL_NVIC_EnableIRQ(GPDMA1_Channel0_IRQn);
 
-  USER_NodeConf.NodeType                   = DMA_GPDMA_LINEAR_NODE;
-  USER_NodeConf.Init.Request               = GPDMA1_REQUEST_ADC1;
-  USER_NodeConf.Init.BlkHWRequest          = DMA_BREQ_SINGLE_BURST;
-  USER_NodeConf.Init.Direction             = DMA_PERIPH_TO_MEMORY;
-  USER_NodeConf.Init.SrcInc                = DMA_SINC_FIXED;
-  USER_NodeConf.Init.DestInc               = DMA_DINC_INCREMENTED;
-  USER_NodeConf.Init.SrcDataWidth          = DMA_SRC_DATAWIDTH_HALFWORD;
-  USER_NodeConf.Init.DestDataWidth         = DMA_DEST_DATAWIDTH_HALFWORD;
-  USER_NodeConf.Init.Priority              = DMA_HIGH_PRIORITY;
-  USER_NodeConf.Init.SrcBurstLength        = 1;
-  USER_NodeConf.Init.DestBurstLength       = 1;
-  USER_NodeConf.Init.TransferAllocatedPort = DMA_SRC_ALLOCATED_PORT0
-                                           | DMA_DEST_ALLOCATED_PORT1;
-  USER_NodeConf.Init.TransferEventMode     = DMA_TCEM_BLOCK_TRANSFER;
-  USER_NodeConf.Init.Mode                  = DMA_NORMAL;
+  dma_node_config.NodeType                   = DMA_GPDMA_LINEAR_NODE;
+  dma_node_config.Init.Request               = GPDMA1_REQUEST_ADC1;
+  dma_node_config.Init.BlkHWRequest          = DMA_BREQ_SINGLE_BURST;
+  dma_node_config.Init.Direction             = DMA_PERIPH_TO_MEMORY;
+  dma_node_config.Init.SrcInc                = DMA_SINC_FIXED;
+  dma_node_config.Init.DestInc               = DMA_DINC_INCREMENTED;
+  dma_node_config.Init.SrcDataWidth          = DMA_SRC_DATAWIDTH_HALFWORD;
+  dma_node_config.Init.DestDataWidth         = DMA_DEST_DATAWIDTH_HALFWORD;
+  dma_node_config.Init.Priority              = DMA_HIGH_PRIORITY;
+  dma_node_config.Init.SrcBurstLength        = 1;
+  dma_node_config.Init.DestBurstLength       = 1;
+  dma_node_config.Init.TransferAllocatedPort = DMA_SRC_ALLOCATED_PORT0
+                                             | DMA_DEST_ALLOCATED_PORT1;
+  dma_node_config.Init.TransferEventMode     = DMA_TCEM_BLOCK_TRANSFER;
+  dma_node_config.Init.Mode                  = DMA_NORMAL;
 
-  USER_NodeConf.TriggerConfig.TriggerPolarity =
+  dma_node_config.TriggerConfig.TriggerPolarity =
     DMA_TRIG_POLARITY_MASKED;
-  USER_NodeConf.DataHandlingConfig.DataExchange =
+  dma_node_config.DataHandlingConfig.DataExchange =
     DMA_EXCHANGE_NONE;
-  USER_NodeConf.DataHandlingConfig.DataAlignment =
+  dma_node_config.DataHandlingConfig.DataAlignment =
     DMA_DATA_RIGHTALIGN_ZEROPADDED;
 
-  HAL_DMAEx_List_BuildNode(&USER_NodeConf, &USER_Node);
-  HAL_DMAEx_List_InsertNode_Tail(&USER_Queue, &USER_Node);
-  HAL_DMAEx_List_SetCircularMode(&USER_Queue);
-  HAL_DMAEx_List_LinkQ(&USER_Hdma, &USER_Queue);
-  __HAL_LINKDMA(&hadc1, DMA_Handle, USER_Hdma);
+  HAL_DMAEx_List_BuildNode(&dma_node_config, &dma_node);
+  HAL_DMAEx_List_InsertNode_Tail(&dma_queue, &dma_node);
+  HAL_DMAEx_List_SetCircularMode(&dma_queue);
+  HAL_DMAEx_List_LinkQ(&dma_channel, &dma_queue);
+  __HAL_LINKDMA(&hadc1, DMA_Handle, dma_channel);
 
   HAL_ADCEx_Calibration_Start(&hadc1, ADC_CALIB_OFFSET, ADC_SINGLE_ENDED);
-  HAL_ADC_Start_DMA(&hadc1, (uint32_t *)USER_Buf, USER_N_BUF);
+  HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buffer, USER_BUFFER_SAMPLES);
 
-  snprintf(USER_Buffer, sizeof(USER_Buffer),
+  snprintf(uart_text, sizeof(uart_text),
            "\r\nFS %d Hz | BLOCK %d | BUFFER %d | BUDGET %lu cyc\r\n",
-           USER_FS_HZ, USER_N_BLK, USER_N_BUF,
-           (uint32_t)USER_N_BLK * (SystemCoreClock / USER_FS_HZ));
-  HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                    strlen(USER_Buffer), HAL_MAX_DELAY);
+           USER_SAMPLE_RATE_HZ, USER_BLOCK_SAMPLES, USER_BUFFER_SAMPLES,
+           (uint32_t)USER_BLOCK_SAMPLES
+           * (SystemCoreClock / USER_SAMPLE_RATE_HZ));
+  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                    strlen(uart_text), HAL_MAX_DELAY);
 
-  snprintf(USER_Buffer, sizeof(USER_Buffer),
+  snprintf(uart_text, sizeof(uart_text),
            "CALIBRATION: keep quiet for 3 s...\r\n");
-  HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                    strlen(USER_Buffer), HAL_MAX_DELAY);
+  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                    strlen(uart_text), HAL_MAX_DELAY);
 
   HAL_TIM_Base_Start(&htim6);
 
@@ -212,91 +222,116 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 
-    if (USER_Count != USER_Done)
+    if (blocks_ready != blocks_done)
     {
-      USER_New  = USER_Count;
-      USER_Done = USER_New;
-      USER_Half = ((USER_New % 2) == 1) ? 0 : 1;
-      USER_Off  = USER_Half * USER_N_BLK;
-
-      USER_Sx  = 0;
-      USER_Sxx = 0;
-      for (USER_I = 0; USER_I < USER_N_BLK; USER_I++)
+      blocks_now = blocks_ready;
+      if ((blocks_now - blocks_done) > 1)
       {
-        USER_X    = USER_Buf[USER_Off + USER_I];
-        USER_Sx  += USER_X;
-        USER_Sxx += (uint64_t)USER_X * USER_X;
+        blocks_lost += blocks_now - blocks_done - 1;
+      }
+      blocks_done = blocks_now;
+      half_index  = ((blocks_now % 2) == 1) ? 0 : 1;
+      half_offset = half_index * USER_BLOCK_SAMPLES;
+
+      if (USER_TEST_DELAY_MS > 0)
+      {
+        HAL_Delay(USER_TEST_DELAY_MS);
       }
 
-      USER_Var  = (uint64_t)USER_N_BLK * USER_Sxx
-                - (uint64_t)USER_Sx * USER_Sx;
-      USER_Rms  = sqrtf((float)USER_Var) / USER_N_BLK;
+      sample_sum    = 0;
+      sample_sq_sum = 0;
+      for (i = 0; i < USER_BLOCK_SAMPLES; i++)
+      {
+        sample         = adc_buffer[half_offset + i];
+        sample_sum    += sample;
+        sample_sq_sum += (uint64_t)sample * sample;
+        if ((sample == 0) || (sample >= USER_ADC_MAX_CODE))
+        {
+          window_clip_samples++;
+        }
+      }
+
+      if (blocks_ready != blocks_now)
+      {
+        blocks_late++;
+      }
+
+      variance_n2 = (uint64_t)USER_BLOCK_SAMPLES * sample_sq_sum
+                  - (uint64_t)sample_sum * sample_sum;
+      block_rms   = sqrtf((float)variance_n2) / USER_BLOCK_SAMPLES;
 
       /* CALIBRATION */
-      if (USER_CalN < USER_CAL_BLOCKS)
+      if (calib_blocks < USER_CALIB_BLOCKS)
       {
-        if (USER_CalN >= USER_WARM_BLOCKS)
+        if (calib_blocks >= USER_WARMUP_BLOCKS)
         {
-          USER_CalPow += USER_Rms * USER_Rms;
+          calib_power_sum += block_rms * block_rms;
         }
-        USER_CalN++;
+        calib_blocks++;
 
-        if (USER_CalN == USER_CAL_BLOCKS)
+        if (calib_blocks == USER_CALIB_BLOCKS)
         {
-          USER_Floor = sqrtf(USER_CalPow
-                             / (USER_CAL_BLOCKS - USER_WARM_BLOCKS));
-          USER_Thr   = USER_THR_FACTOR * USER_Floor;
+          noise_floor_rms     = sqrtf(calib_power_sum
+                                      / (USER_CALIB_BLOCKS
+                                         - USER_WARMUP_BLOCKS));
+          thr_on_rms          = USER_THR_ON_FACTOR * noise_floor_rms;
+          thr_off_rms         = USER_THR_OFF_FACTOR * noise_floor_rms;
+          window_clip_samples = 0;
 
-          snprintf(USER_Buffer, sizeof(USER_Buffer),
-                   "FLOOR RMS %lu.%lu | THR RMS %lu.%lu\r\n\r\n",
-                   (uint32_t)(USER_Floor * 10.0f) / 10,
-                   (uint32_t)(USER_Floor * 10.0f) % 10,
-                   (uint32_t)(USER_Thr * 10.0f) / 10,
-                   (uint32_t)(USER_Thr * 10.0f) % 10);
-          HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                            strlen(USER_Buffer), HAL_MAX_DELAY);
+          snprintf(uart_text, sizeof(uart_text),
+                   "FLOOR RMS %lu.%lu | THR RMS %lu.%lu"
+                   " | THR-LO %lu.%lu\r\n\r\n",
+                   (uint32_t)(noise_floor_rms * 10.0f) / 10,
+                   (uint32_t)(noise_floor_rms * 10.0f) % 10,
+                   (uint32_t)(thr_on_rms * 10.0f) / 10,
+                   (uint32_t)(thr_on_rms * 10.0f) % 10,
+                   (uint32_t)(thr_off_rms * 10.0f) / 10,
+                   (uint32_t)(thr_off_rms * 10.0f) % 10);
+          HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                            strlen(uart_text), HAL_MAX_DELAY);
         }
       }
       /* DETECTION */
       else
       {
-        if (USER_Rms > USER_Thr)
+        if ((in_event == 0) && (block_rms > thr_on_rms))
         {
-          if (USER_Above == 0)
-          {
-            USER_Evt++;
-          }
-          USER_Above = 1;
+          in_event = 1;
+          event_count++;
           HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_SET);
         }
-        else
+        else if ((in_event == 1) && (block_rms < thr_off_rms))
         {
-          USER_Above = 0;
+          in_event = 0;
           HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_RESET);
         }
-        if (USER_Rms > USER_RmsPk)
+        if (block_rms > window_rms_peak)
         {
-          USER_RmsPk = USER_Rms;
+          window_rms_peak = block_rms;
         }
-        USER_RmsSum += USER_Rms * USER_Rms;
-        USER_WinN++;
+        window_power_sum += block_rms * block_rms;
+        window_blocks++;
 
         /* REPORT */
-        if (USER_WinN >= USER_REPORT_BLOCKS)
+        if (window_blocks >= USER_REPORT_BLOCKS)
         {
-          USER_RmsM = sqrtf(USER_RmsSum / USER_WinN);
+          window_rms_energy = sqrtf(window_power_sum / window_blocks);
 
-          snprintf(USER_Buffer, sizeof(USER_Buffer),
-                   "RMS-PK %lu.%lu | RMS-E %lu.%lu | events %lu\r\n",
-                   (uint32_t)(USER_RmsPk * 10.0f) / 10,
-                   (uint32_t)(USER_RmsPk * 10.0f) % 10,
-                   (uint32_t)(USER_RmsM * 10.0f) / 10,
-                   (uint32_t)(USER_RmsM * 10.0f) % 10, USER_Evt);
-          HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                            strlen(USER_Buffer), HAL_MAX_DELAY);
-          USER_RmsPk  = 0.0f;
-          USER_RmsSum = 0.0f;
-          USER_WinN   = 0;
+          snprintf(uart_text, sizeof(uart_text),
+                   "RMS-PK %lu.%lu | RMS-E %lu.%lu | events %lu"
+                   " | lost %lu | late %lu | clip %lu\r\n",
+                   (uint32_t)(window_rms_peak * 10.0f) / 10,
+                   (uint32_t)(window_rms_peak * 10.0f) % 10,
+                   (uint32_t)(window_rms_energy * 10.0f) / 10,
+                   (uint32_t)(window_rms_energy * 10.0f) % 10,
+                   event_count, blocks_lost, blocks_late,
+                   window_clip_samples);
+          HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                            strlen(uart_text), HAL_MAX_DELAY);
+          window_rms_peak     = 0.0f;
+          window_power_sum    = 0.0f;
+          window_clip_samples = 0;
+          window_blocks       = 0;
           HAL_GPIO_TogglePin(LED1_GPIO_Port, LED1_Pin);
         }
       }
@@ -363,7 +398,7 @@ void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef *hadc)
 {
   if (hadc->Instance == ADC1)
   {
-    USER_Count++;
+    blocks_ready++;
   }
 }
 
@@ -371,13 +406,13 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
   if (hadc->Instance == ADC1)
   {
-    USER_Count++;
+    blocks_ready++;
   }
 }
 
 void GPDMA1_Channel0_IRQHandler(void)
 {
-  HAL_DMA_IRQHandler(&USER_Hdma);
+  HAL_DMA_IRQHandler(&dma_channel);
 }
 
 /* USER CODE END 4 */

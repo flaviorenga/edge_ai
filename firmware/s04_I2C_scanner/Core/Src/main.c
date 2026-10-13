@@ -71,9 +71,9 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
 
-  uint8_t  USER_Addr;
+  uint8_t  i2c_addr;
 
-  char     USER_Buffer[64];
+  char     uart_text[64];
 
   /* USER CODE END 1 */
 
@@ -99,52 +99,52 @@ int main(void)
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
 
-  snprintf(USER_Buffer, sizeof(USER_Buffer), "\r\nSYSCLK = %lu Hz\r\n",
+  snprintf(uart_text, sizeof(uart_text), "\r\nSYSCLK = %lu Hz\r\n",
            SystemCoreClock);
-  HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                    strlen(USER_Buffer), HAL_MAX_DELAY);
+  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                    strlen(uart_text), HAL_MAX_DELAY);
 
   HAL_Delay(100);
 
   HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_SET);
 
-  snprintf(USER_Buffer, sizeof(USER_Buffer), "\r\n\r\nI2C2 scan (7-bit)\r\n");
-  HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                    strlen(USER_Buffer), HAL_MAX_DELAY);
+  snprintf(uart_text, sizeof(uart_text), "\r\n\r\nI2C2 scan (7-bit)\r\n");
+  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                    strlen(uart_text), HAL_MAX_DELAY);
 
-  snprintf(USER_Buffer, sizeof(USER_Buffer),
+  snprintf(uart_text, sizeof(uart_text),
            "    00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F");
-  HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                    strlen(USER_Buffer), HAL_MAX_DELAY);
+  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                    strlen(uart_text), HAL_MAX_DELAY);
 
-  snprintf(USER_Buffer, sizeof(USER_Buffer), "\r\n00:   ");
-  HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                    strlen(USER_Buffer), HAL_MAX_DELAY);
+  snprintf(uart_text, sizeof(uart_text), "\r\n00:   ");
+  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                    strlen(uart_text), HAL_MAX_DELAY);
 
-  for (USER_Addr = 1; USER_Addr < 128; USER_Addr++)
+  for (i2c_addr = 1; i2c_addr < 128; i2c_addr++)
   {
-    if (USER_Addr % 16 == 0)
+    if (i2c_addr % 16 == 0)
     {
-      snprintf(USER_Buffer, sizeof(USER_Buffer), "\r\n%02X:", USER_Addr);
-      HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                        strlen(USER_Buffer), HAL_MAX_DELAY);
+      snprintf(uart_text, sizeof(uart_text), "\r\n%02X:", i2c_addr);
+      HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                        strlen(uart_text), HAL_MAX_DELAY);
     }
 
-    if (HAL_I2C_IsDeviceReady(&hi2c2, USER_Addr << 1, 1, 10) == HAL_OK)
+    if (HAL_I2C_IsDeviceReady(&hi2c2, i2c_addr << 1, 1, 10) == HAL_OK)
     {
-      snprintf(USER_Buffer, sizeof(USER_Buffer), " %02X", USER_Addr);
+      snprintf(uart_text, sizeof(uart_text), " %02X", i2c_addr);
     }
     else
     {
-      snprintf(USER_Buffer, sizeof(USER_Buffer), " --");
+      snprintf(uart_text, sizeof(uart_text), " --");
     }
-    HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                      strlen(USER_Buffer), HAL_MAX_DELAY);
+    HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                      strlen(uart_text), HAL_MAX_DELAY);
   }
 
-  snprintf(USER_Buffer, sizeof(USER_Buffer), "\r\n");
-  HAL_UART_Transmit(&huart2, (uint8_t *)USER_Buffer,
-                    strlen(USER_Buffer), HAL_MAX_DELAY);
+  snprintf(uart_text, sizeof(uart_text), "\r\n");
+  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                    strlen(uart_text), HAL_MAX_DELAY);
 
   HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_RESET);
 
