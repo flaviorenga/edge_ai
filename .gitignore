@@ -1,0 +1,31 @@
+# ================
+# gemmate-stwinbox
+# ================
+
+build/
+Debug/
+Release/
+*.elf
+*.bin
+*.hex
+*.map
+*.list
+compile_commands.json
+
+mx.scratch
+
+.cache/
+.clangd/
+
+.DS_Store
+
+__pycache__/
+*.pyc
+.venv/
+
+data/**
+!data/**/
+!data/**/.gitkeep
+
+*.full
+*.bak

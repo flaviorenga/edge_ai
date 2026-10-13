@@ -1,0 +1,10 @@
+{
+  "source": {
+    "sourceType": "STM32CubeMX"
+  },
+  "board": "STEVAL-STWINBX1",
+  "device": "STM32U585AII6Q",
+  "core": "Cortex-M33",
+  "order": 0,
+  "toolchain": "GCC"
+}
