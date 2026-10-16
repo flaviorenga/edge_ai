@@ -46,7 +46,7 @@
 #define USER_SAMPLE_RATE_HZ   200000
 #define USER_CALIB_BLOCKS     293
 #define USER_WARMUP_BLOCKS    49
-#define USER_REPORT_BLOCKS    98
+#define USER_REPORT_BLOCKS    2
 #define USER_THR_ON_FACTOR    2.0f
 #define USER_THR_OFF_FACTOR   1.5f
 
@@ -113,7 +113,7 @@ int main(void)
   uint32_t blocks_late         = 0;
   uint32_t window_clip_samples = 0;
 
-  uint64_t sample_sq_sum;
+  uint64_t sample_square_sum;
   uint64_t variance_n2;
 
   float    block_rms;
@@ -238,13 +238,13 @@ int main(void)
         HAL_Delay(USER_TEST_DELAY_MS);
       }
 
-      sample_sum    = 0;
-      sample_sq_sum = 0;
+      sample_sum        = 0;
+      sample_square_sum = 0;
       for (i = 0; i < USER_BLOCK_SAMPLES; i++)
       {
-        sample         = adc_buffer[half_offset + i];
-        sample_sum    += sample;
-        sample_sq_sum += (uint64_t)sample * sample;
+        sample             = adc_buffer[half_offset + i];
+        sample_sum        += sample;
+        sample_square_sum += (uint64_t)sample * sample;
         if ((sample == 0) || (sample >= USER_ADC_MAX_CODE))
         {
           window_clip_samples++;
@@ -256,11 +256,10 @@ int main(void)
         blocks_late++;
       }
 
-      variance_n2 = (uint64_t)USER_BLOCK_SAMPLES * sample_sq_sum
+      variance_n2 = (uint64_t)USER_BLOCK_SAMPLES * sample_square_sum
                   - (uint64_t)sample_sum * sample_sum;
       block_rms   = sqrtf((float)variance_n2) / USER_BLOCK_SAMPLES;
 
-      /* CALIBRATION */
       if (calib_blocks < USER_CALIB_BLOCKS)
       {
         if (calib_blocks >= USER_WARMUP_BLOCKS)
@@ -279,19 +278,18 @@ int main(void)
           window_clip_samples = 0;
 
           snprintf(uart_text, sizeof(uart_text),
-                   "FLOOR RMS %lu.%lu | THR RMS %lu.%lu"
-                   " | THR-LO %lu.%lu\r\n\r\n",
-                   (uint32_t)(noise_floor_rms * 10.0f) / 10,
-                   (uint32_t)(noise_floor_rms * 10.0f) % 10,
-                   (uint32_t)(thr_on_rms * 10.0f) / 10,
-                   (uint32_t)(thr_on_rms * 10.0f) % 10,
-                   (uint32_t)(thr_off_rms * 10.0f) / 10,
-                   (uint32_t)(thr_off_rms * 10.0f) % 10);
+                   "FLOOR RMS %lu.%02lu | THR RMS %lu.%02lu"
+                   " | THR-LO %lu.%02lu\r\n\r\n",
+                   (uint32_t)(noise_floor_rms * 100.0f + 0.5f) / 100,
+                   (uint32_t)(noise_floor_rms * 100.0f + 0.5f) % 100,
+                   (uint32_t)(thr_on_rms * 100.0f + 0.5f) / 100,
+                   (uint32_t)(thr_on_rms * 100.0f + 0.5f) % 100,
+                   (uint32_t)(thr_off_rms * 100.0f + 0.5f) / 100,
+                   (uint32_t)(thr_off_rms * 100.0f + 0.5f) % 100);
           HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                             strlen(uart_text), HAL_MAX_DELAY);
         }
       }
-      /* DETECTION */
       else
       {
         if ((in_event == 0) && (block_rms > thr_on_rms))
@@ -312,27 +310,25 @@ int main(void)
         window_power_sum += block_rms * block_rms;
         window_blocks++;
 
-        /* REPORT */
         if (window_blocks >= USER_REPORT_BLOCKS)
         {
           window_rms_energy = sqrtf(window_power_sum / window_blocks);
 
           snprintf(uart_text, sizeof(uart_text),
-                   "RMS-PK %lu.%lu | RMS-E %lu.%lu | events %lu"
-                   " | lost %lu | late %lu | clip %lu\r\n",
-                   (uint32_t)(window_rms_peak * 10.0f) / 10,
-                   (uint32_t)(window_rms_peak * 10.0f) % 10,
-                   (uint32_t)(window_rms_energy * 10.0f) / 10,
-                   (uint32_t)(window_rms_energy * 10.0f) % 10,
+                   "RMS-PK %lu.%02lu | RMS-E %lu.%02lu | events %lu"
+                   " | lost %lu | late %lu | clip %lu | blk %lu\r\n",
+                   (uint32_t)(window_rms_peak * 100.0f + 0.5f) / 100,
+                   (uint32_t)(window_rms_peak * 100.0f + 0.5f) % 100,
+                   (uint32_t)(window_rms_energy * 100.0f + 0.5f) / 100,
+                   (uint32_t)(window_rms_energy * 100.0f + 0.5f) % 100,
                    event_count, blocks_lost, blocks_late,
-                   window_clip_samples);
+                   window_clip_samples, blocks_done);
           HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                             strlen(uart_text), HAL_MAX_DELAY);
           window_rms_peak     = 0.0f;
           window_power_sum    = 0.0f;
           window_clip_samples = 0;
           window_blocks       = 0;
-          HAL_GPIO_TogglePin(LED1_GPIO_Port, LED1_Pin);
         }
       }
     }

@@ -1,6 +1,4 @@
-# ================
 # gemmate-stwinbox
-# ================
 
 build/
 Debug/
@@ -29,3 +27,5 @@ data/**
 
 *.full
 *.bak
+
+tools/**/data/
