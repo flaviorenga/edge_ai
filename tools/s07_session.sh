@@ -159,6 +159,44 @@ mon_stop() {
   MON_PID=""
 }
 
+port_probe() {
+  python -c 'import glob, time, serial
+port = sorted(glob.glob("/dev/cu.usbmodem*"))[0]
+link = serial.Serial(port, 921600, timeout=0.1)
+start = time.time()
+count = 0
+while time.time() - start < 2.0:
+    count += len(link.read(4096))
+link.close()
+print(f"{port}: {count} bytes in 2 s")' 2>&1 | tail -1
+}
+
+mon_open() {
+  local monitor=$1 console=$2 key="OUTPUT CSV" i k csv
+  [[ $monitor == "$MON_FFT" ]] && key="BANDS CSV"
+  for i in 1 2 3 4 5; do
+    mon_start "$monitor" "$console"
+    for k in {1..30}; do
+      sleep 0.2
+      csv=$(csv_of "$key" "$console")
+      if (( $(rows_of "$csv") > 0 )); then
+        (( i > 1 )) && log "PORT: data after monitor start $i"
+        sleep $(secs "6 - $k * 0.2")
+        return 0
+      fi
+    done
+    mon_stop
+    log "PORT: no data in 6 s (monitor start $i) | probe $(port_probe)"
+    [[ -f "$csv" ]] && mv "$csv" "$SES/logs/"
+    csv=$(csv_of "SPECTRUM CSV" "$console")
+    [[ -f "$csv" ]] && mv "$csv" "$SES/logs/"
+    cp "$console" "$SES/logs/no_data_$(date +%H%M%S)_${console:t}"
+    (( i == 4 )) && use_elf "$FLASHED"
+    sleep 2
+  done
+  return 1
+}
+
 set_define() {
   sed -i '' -E "s/^(#define $1 +)[0-9]+/\1$2/" "$MAIN"
   [[ $(grep -cE "^#define $1 +$2([^0-9]|$)" "$MAIN") -eq 1 ]]
@@ -180,14 +218,19 @@ build_variant() {
 }
 
 configure_release() {
-  local cache="$FW/build/Debug/CMakeCache.txt" cc tc
+  local cache="$FW/build/Debug/CMakeCache.txt" gcc tc
   [[ -f "$FW/build/Release/build.ninja" ]] && return 0
   [[ -n "$CMAKE" && -f "$cache" ]] || return 1
-  cc=$(sed -n 's/^CMAKE_C_COMPILER:[A-Z]*=//p' "$cache")
+  gcc=$(grep -m1 -oE '"command": "[^ ]*arm-none-eabi-gcc' "$FW/build/Debug/compile_commands.json" 2>/dev/null | sed 's/"command": "//')
+  [[ -x "$gcc" ]] || gcc=$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -path "*/bin/arm-none-eabi-gcc" 2>/dev/null | head -1)
+  [[ -x "$gcc" ]] || { log "CONFIGURE Release: arm-none-eabi-gcc not found"; return 1; }
+  log "GCC: $gcc"
   tc=$(sed -n 's/^CMAKE_TOOLCHAIN_FILE:[A-Z]*=//p' "$cache")
-  PATH="${cc:h}:$PATH" "$CMAKE" -S "$FW" -B "$FW/build/Release" -G Ninja \
+  rm -rf "$FW/build/Release"
+  PATH="${gcc:h}:$PATH" "$CMAKE" -S "$FW" -B "$FW/build/Release" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_MAKE_PROGRAM="$NINJA" \
-    ${tc:+-DCMAKE_TOOLCHAIN_FILE=$tc} > "$SES/logs/configure_release.txt" 2>&1
+    ${tc:+-DCMAKE_TOOLCHAIN_FILE=$tc} > "$SES/logs/configure_release.txt" 2>&1 \
+    || { log "CONFIGURE Release: $(grep -m1 'Error' -A3 "$SES/logs/configure_release.txt" | tr -s ' \n' ' ')"; return 1; }
 }
 
 use_elf() {
@@ -228,6 +271,7 @@ close_run() {
     frame_sec=0.04096
   fi
   rows=$(rows_of "$csv_main")
+  (( frame_sec < 0.01 )) && frame_sec=0.01
   expected=$(( (total - 2) / frame_sec / 2 ))
   (( rows >= expected && rows > 0 )) || run_status="SHORT"
   [[ -f "$csv_main" ]] && mv "$csv_main" "$dir/" && csv_main="phase$phase/$test/${csv_main:t}"
@@ -255,8 +299,10 @@ run_test() {
   mkdir -p "$dir"
   for attempt in 1 2; do
     console="$dir/${test}_monitor_$attempt.txt"
-    mon_start "$monitor" "$console"
-    sleep 6
+    if ! mon_open "$monitor" "$console"; then
+      log "RUN $test: serial port silent after 5 monitor starts"
+      continue
+    fi
     rst || log "RESET $test: no answer from the probe"
     t_reset=$(now)
     t_play=""
@@ -297,12 +343,8 @@ run_cold() {
   local dir="$SES/phase1/A1" console csv rows before waited still start="cold" t_reset
   mkdir -p "$dir"
   console="$dir/A1_monitor_1.txt"
-  mon_start "$MON_DWT" "$console"
-  sleep 6
+  mon_open "$MON_DWT" "$console" || fail "monitor receives no data" "Il monitor non riceve dati."
   csv=$(csv_of "OUTPUT CSV" "$console")
-  before=$(rows_of "$csv")
-  sleep 2
-  (( $(rows_of "$csv") > before )) || fail "monitor receives no data" "Il monitor non riceve dati."
   beep start
   speak "Preparazione completata. Scollega il cavo USB della scheda, dal lato del Mac. Non toccare la sonda."
   waited=0
@@ -481,8 +523,7 @@ done
 speak "Misure completate. Analisi in corso."
 
 use_elf "$REF_LABEL"
-mon_start "$MON_DWT" "$SES/logs/reference_check.txt"
-sleep 6
+mon_open "$MON_DWT" "$SES/logs/reference_check.txt"
 rst
 sleep 3
 mon_stop

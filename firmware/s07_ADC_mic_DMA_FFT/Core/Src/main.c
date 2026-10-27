@@ -28,7 +28,6 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <stdlib.h>
 #include <math.h>
 #include "arm_math.h"
 
@@ -42,21 +41,19 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 
-#define USER_BUFFER_SAMPLES   4096
-#define USER_BLOCK_SAMPLES    2048
-#define USER_SAMPLE_RATE_HZ   200000
-#define USER_REPORT_BLOCKS    4
-#define USER_ADC_MAX_CODE     16383
+#define FS_HZ                 200000
+#define BLOCK_SIZE            2048
+#define FRAME_BLOCKS          4
+#define DMA_BUFFER_SIZE       (2 * BLOCK_SIZE)
+#define ADC_MAX_SCALE         16383
+#define HANN_MEAN_SQUARE      0.375f
 
-#define USER_BIN_HZ           97.65625f
-#define USER_HANN_POWER       0.375f
-#define USER_LOW_LAST_BIN     40
-#define USER_MID_LAST_BIN     204
-#define USER_ULTRA_LAST_BIN   819
-
-#define USER_SPECTRUM_STREAM  1
-#define USER_BINS_PER_BAR     4
-#define USER_SPEC_BARS        205
+#define LOW_EDGE_HZ           4000
+#define MID_EDGE_HZ           20000
+#define ULTRA_EDGE_HZ         80000
+#define LOW_LAST_BIN          ((LOW_EDGE_HZ * BLOCK_SIZE - 1) / FS_HZ)
+#define MID_LAST_BIN          ((MID_EDGE_HZ * BLOCK_SIZE - 1) / FS_HZ)
+#define ULTRA_LAST_BIN        ((ULTRA_EDGE_HZ * BLOCK_SIZE - 1) / FS_HZ)
 
 /* USER CODE END PD */
 
@@ -69,16 +66,12 @@
 
 /* USER CODE BEGIN PV */
 
-volatile uint16_t          adc_buffer[USER_BUFFER_SAMPLES];
+volatile uint16_t          dma_buffer[DMA_BUFFER_SIZE];
 
-float                      fft_in[USER_BLOCK_SAMPLES];
-float                      fft_out[USER_BLOCK_SAMPLES];
-float                      hann[USER_BLOCK_SAMPLES];
-arm_rfft_fast_instance_f32 fft_plan;
-
-float                      window_bar_sum[USER_SPEC_BARS];
-char                       spec_text[2 * USER_SPEC_BARS + 8];
-const char                 hex_digits[] = "0123456789ABCDEF";
+float                      fourier_input[BLOCK_SIZE];
+float                      fourier_output[BLOCK_SIZE];
+float                      hann_window[BLOCK_SIZE];
+arm_rfft_fast_instance_f32 fourier_instance;
 
 DMA_HandleTypeDef          dma_channel;
 DMA_QListTypeDef           dma_queue;
@@ -109,44 +102,41 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
 
-  uint8_t  half_index;
-  uint8_t  fft_status;
-  uint8_t  level_code;
+  uint8_t  half_ready;
+  uint8_t  fourier_status;
 
-  uint16_t i;
-  uint16_t j;
+  uint16_t n;
   uint16_t k;
 
-  uint32_t blocks_now;
-  uint32_t blocks_done         = 0;
-  uint32_t half_offset;
-  uint32_t sample;
-  uint32_t sample_sum;
-  uint32_t window_blocks       = 0;
-  uint32_t peak_bin            = 0;
+  uint32_t blocks_snapshot;
+  uint32_t blocks_done          = 0;
+  uint32_t half_start;
+  uint32_t raw_code;
+  uint32_t code_sum;
+  uint32_t frame_block_count    = 0;
 
-  uint32_t blocks_lost         = 0;
-  uint32_t blocks_late         = 0;
-  uint32_t window_clip_samples = 0;
+  uint32_t count_lost           = 0;
+  uint32_t count_late           = 0;
+  uint32_t frame_clip_count     = 0;
 
-  int32_t  ratio_db_x10        = 0;
+  uint32_t cycle_start;
+  uint32_t cycle_block;
+  uint32_t cycle_max            = 0;
 
-  float    sample_mean;
+  float    block_mean;
+  float    center_code;
   float    bin_power;
-  float    peak_power;
-  float    level_db;
-  float    block_low;
-  float    block_mid;
-  float    block_ultra;
-  float    window_low_sum      = 0.0f;
-  float    window_mid_sum      = 0.0f;
-  float    window_ultra_sum    = 0.0f;
-  float    spectrum_scale;
+  float    rms_scale;
+  float    frame_energy_time    = 0.0f;
+  float    frame_power_low      = 0.0f;
+  float    frame_power_mid      = 0.0f;
+  float    frame_power_ultra    = 0.0f;
+  float    rms_time;
   float    rms_low;
   float    rms_mid;
   float    rms_ultra;
 
-  char     uart_text[128];
+  char     uart_text[160];
 
   /* USER CODE END 1 */
 
@@ -215,30 +205,31 @@ int main(void)
   HAL_DMAEx_List_LinkQ(&dma_channel, &dma_queue);
   __HAL_LINKDMA(&hadc1, DMA_Handle, dma_channel);
 
-  for (i = 0; i < USER_BLOCK_SAMPLES; i++)
+  for (n = 0; n < BLOCK_SIZE; n++)
   {
-    hann[i] = 0.5f - 0.5f * cosf(2.0f * PI * i / USER_BLOCK_SAMPLES);
+    hann_window[n] = 0.5f - 0.5f * cosf(2.0f * PI * n / BLOCK_SIZE);
   }
-  fft_status     = (uint8_t)arm_rfft_fast_init_f32(&fft_plan,
-                                                   USER_BLOCK_SAMPLES);
-  spectrum_scale = 2.0f / ((float)USER_BLOCK_SAMPLES * USER_BLOCK_SAMPLES
-                           * USER_HANN_POWER);
+  fourier_status = (uint8_t)arm_rfft_fast_init_f32(&fourier_instance,
+                                                   BLOCK_SIZE);
+  rms_scale      = 2.0f / ((float)BLOCK_SIZE * BLOCK_SIZE
+                           * HANN_MEAN_SQUARE);
+
+#if defined(DCB)
+  DCB->DEMCR |= DCB_DEMCR_TRCENA_Msk;
+#else
+  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+#endif
+  DWT->CYCCNT  = 0;
+  DWT->CTRL   |= DWT_CTRL_CYCCNTENA_Msk;
 
   HAL_ADCEx_Calibration_Start(&hadc1, ADC_CALIB_OFFSET, ADC_SINGLE_ENDED);
-  HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buffer, USER_BUFFER_SAMPLES);
+  HAL_ADC_Start_DMA(&hadc1, (uint32_t *)dma_buffer, DMA_BUFFER_SIZE);
 
   snprintf(uart_text, sizeof(uart_text),
-           "\r\nFS %d Hz | BLOCK %d | BIN %lu.%02lu Hz | FFT INIT %d"
-           " (0 = OK)\r\n",
-           USER_SAMPLE_RATE_HZ, USER_BLOCK_SAMPLES,
-           (uint32_t)USER_BIN_HZ, (uint32_t)(USER_BIN_HZ * 100.0f + 0.5f) % 100,
-           fft_status);
-  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
-                    strlen(uart_text), HAL_MAX_DELAY);
-
-  snprintf(uart_text, sizeof(uart_text),
-           "BANDS: LOW 0.1-3.9 kHz | MID 4.0-19.9 kHz"
-           " | ULTRA 20.0-80.0 kHz\r\n\r\n");
+           "\r\nFS %d Hz | BLOCK %d | FRAME %d | BINS %d %d %d"
+           " | CLOCK %lu Hz | FFT INIT %d\r\n",
+           FS_HZ, BLOCK_SIZE, FRAME_BLOCKS, LOW_LAST_BIN, MID_LAST_BIN,
+           ULTRA_LAST_BIN, SystemCoreClock, fourier_status);
   HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                     strlen(uart_text), HAL_MAX_DELAY);
 
@@ -256,134 +247,99 @@ int main(void)
 
     if (blocks_ready != blocks_done)
     {
-      blocks_now = blocks_ready;
-      if ((blocks_now - blocks_done) > 1)
+      cycle_start     = DWT->CYCCNT;
+      blocks_snapshot = blocks_ready;
+      if ((blocks_snapshot - blocks_done) > 1)
       {
-        blocks_lost += blocks_now - blocks_done - 1;
+        count_lost += blocks_snapshot - blocks_done - 1;
       }
-      blocks_done = blocks_now;
-      half_index  = ((blocks_now % 2) == 1) ? 0 : 1;
-      half_offset = half_index * USER_BLOCK_SAMPLES;
+      blocks_done = blocks_snapshot;
+      half_ready  = ((blocks_snapshot % 2) == 1) ? 0 : 1;
+      half_start  = half_ready * BLOCK_SIZE;
 
-      sample_sum = 0;
-      for (i = 0; i < USER_BLOCK_SAMPLES; i++)
+      code_sum = 0;
+      for (n = 0; n < BLOCK_SIZE; n++)
       {
-        sample      = adc_buffer[half_offset + i];
-        sample_sum += sample;
-        if ((sample == 0) || (sample >= USER_ADC_MAX_CODE))
+        raw_code  = dma_buffer[half_start + n];
+        code_sum += raw_code;
+        if ((raw_code == 0) || (raw_code >= ADC_MAX_SCALE))
         {
-          window_clip_samples++;
+          frame_clip_count++;
         }
       }
-      sample_mean = (float)sample_sum / USER_BLOCK_SAMPLES;
+      block_mean = (float)code_sum / BLOCK_SIZE;
 
-      for (i = 0; i < USER_BLOCK_SAMPLES; i++)
+      for (n = 0; n < BLOCK_SIZE; n++)
       {
-        fft_in[i] = ((float)adc_buffer[half_offset + i] - sample_mean)
-                  * hann[i];
+        center_code        = (float)dma_buffer[half_start + n] - block_mean;
+        fourier_input[n]   = center_code * hann_window[n];
+        frame_energy_time += center_code * center_code;
       }
 
-      if (blocks_ready != blocks_now)
+      if (blocks_ready != blocks_snapshot)
       {
-        blocks_late++;
+        count_late++;
       }
 
-      arm_rfft_fast_f32(&fft_plan, fft_in, fft_out, 0);
+      arm_rfft_fast_f32(&fourier_instance, fourier_input, fourier_output, 0);
 
-      block_low   = 0.0f;
-      block_mid   = 0.0f;
-      block_ultra = 0.0f;
-      peak_power  = 0.0f;
-      for (k = 1; k <= USER_ULTRA_LAST_BIN; k++)
+      for (k = 1; k <= ULTRA_LAST_BIN; k++)
       {
-        bin_power = fft_out[2 * k] * fft_out[2 * k]
-                  + fft_out[2 * k + 1] * fft_out[2 * k + 1];
-        if (k <= USER_LOW_LAST_BIN)
+        bin_power = fourier_output[2 * k] * fourier_output[2 * k]
+                  + fourier_output[2 * k + 1] * fourier_output[2 * k + 1];
+        if (k <= LOW_LAST_BIN)
         {
-          block_low += bin_power;
+          frame_power_low += bin_power;
         }
-        else if (k <= USER_MID_LAST_BIN)
+        else if (k <= MID_LAST_BIN)
         {
-          block_mid += bin_power;
+          frame_power_mid += bin_power;
         }
         else
         {
-          block_ultra += bin_power;
-        }
-        if (k <= USER_ULTRA_LAST_BIN)
-        {
-          window_bar_sum[k / USER_BINS_PER_BAR] += bin_power;
-        }
-        if (bin_power > peak_power)
-        {
-          peak_power = bin_power;
-          peak_bin   = k;
+          frame_power_ultra += bin_power;
         }
       }
+      frame_block_count++;
 
-      window_low_sum   += block_low;
-      window_mid_sum   += block_mid;
-      window_ultra_sum += block_ultra;
-      window_blocks++;
-
-      if (window_blocks >= USER_REPORT_BLOCKS)
+      cycle_block = DWT->CYCCNT - cycle_start;
+      if (cycle_block > cycle_max)
       {
-        rms_low   = sqrtf(spectrum_scale * window_low_sum / window_blocks);
-        rms_mid   = sqrtf(spectrum_scale * window_mid_sum / window_blocks);
-        rms_ultra = sqrtf(spectrum_scale * window_ultra_sum / window_blocks);
+        cycle_max = cycle_block;
+      }
 
-        ratio_db_x10 = (int32_t)lroundf(200.0f * log10f((rms_ultra + 1e-3f)
-                                                      / (rms_low + 1e-3f)));
+      if (frame_block_count >= FRAME_BLOCKS)
+      {
+        rms_time  = sqrtf(frame_energy_time
+                          / ((float)frame_block_count * BLOCK_SIZE));
+        rms_low   = sqrtf(rms_scale * frame_power_low / frame_block_count);
+        rms_mid   = sqrtf(rms_scale * frame_power_mid / frame_block_count);
+        rms_ultra = sqrtf(rms_scale * frame_power_ultra / frame_block_count);
 
         snprintf(uart_text, sizeof(uart_text),
-                 "LOW %lu.%02lu | MID %lu.%02lu | ULTRA %lu.%02lu"
-                 " | peak %lu Hz | U/L %c%ld.%ld dB"
-                 " | lost %lu | late %lu | clip %lu | blk %lu\r\n",
+                 "blk %lu | time %lu.%02lu | low %lu.%02lu | mid %lu.%02lu"
+                 " | ultra %lu.%02lu | lost %lu | late %lu | clip %lu"
+                 " | cyc %lu\r\n",
+                 blocks_done,
+                 (uint32_t)(rms_time * 100.0f + 0.5f) / 100,
+                 (uint32_t)(rms_time * 100.0f + 0.5f) % 100,
                  (uint32_t)(rms_low * 100.0f + 0.5f) / 100,
                  (uint32_t)(rms_low * 100.0f + 0.5f) % 100,
                  (uint32_t)(rms_mid * 100.0f + 0.5f) / 100,
                  (uint32_t)(rms_mid * 100.0f + 0.5f) % 100,
                  (uint32_t)(rms_ultra * 100.0f + 0.5f) / 100,
                  (uint32_t)(rms_ultra * 100.0f + 0.5f) % 100,
-                 (uint32_t)(peak_bin * USER_BIN_HZ + 0.5f),
-                 (ratio_db_x10 < 0) ? '-' : '+',
-                 labs(ratio_db_x10) / 10, labs(ratio_db_x10) % 10,
-                 blocks_lost, blocks_late, window_clip_samples, blocks_done);
+                 count_lost, count_late, frame_clip_count, cycle_max);
         HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                           strlen(uart_text), HAL_MAX_DELAY);
 
-        memcpy(spec_text, "SPEC ", 5);
-        for (j = 0; j < USER_SPEC_BARS; j++)
-        {
-          level_db = 10.0f * log10f(spectrum_scale * window_bar_sum[j]
-                                    / window_blocks + 1e-6f);
-          level_db = 2.0f * (level_db + 40.0f);
-          if (level_db < 0.0f)
-          {
-            level_db = 0.0f;
-          }
-          if (level_db > 255.0f)
-          {
-            level_db = 255.0f;
-          }
-          level_code           = (uint8_t)level_db;
-          spec_text[5 + 2 * j] = hex_digits[level_code >> 4];
-          spec_text[6 + 2 * j] = hex_digits[level_code & 0x0F];
-          window_bar_sum[j]    = 0.0f;
-        }
-        spec_text[5 + 2 * USER_SPEC_BARS] = '\r';
-        spec_text[6 + 2 * USER_SPEC_BARS] = '\n';
-        if (USER_SPECTRUM_STREAM)
-        {
-          HAL_UART_Transmit(&huart2, (uint8_t *)spec_text,
-                            7 + 2 * USER_SPEC_BARS, HAL_MAX_DELAY);
-        }
-
-        window_low_sum      = 0.0f;
-        window_mid_sum      = 0.0f;
-        window_ultra_sum    = 0.0f;
-        window_clip_samples = 0;
-        window_blocks       = 0;
+        frame_energy_time    = 0.0f;
+        frame_power_low      = 0.0f;
+        frame_power_mid      = 0.0f;
+        frame_power_ultra    = 0.0f;
+        frame_clip_count     = 0;
+        frame_block_count    = 0;
+        cycle_max            = 0;
       }
     }
   }

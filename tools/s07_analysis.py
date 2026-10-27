@@ -99,6 +99,8 @@ def load_dwt(ses, entry):
             "clip": col(rows, "frame_clip_count"),
             "cyc": col(rows, "cycle_max"), "load": col(rows, "load_rate")}
     data["block_size"] = int(rows[0]["block_size"])
+    data["t"] = epoch(rows)
+    data["lag"] = (data["t"][-1] - float(entry["t_reset"])) - data["hw"][-1]
     return data
 
 
@@ -161,8 +163,11 @@ def settle_ms(data):
     floor = data["hw"] >= FLOOR_START_SEC
     if not floor.any():
         return np.nan
-    settled = np.nonzero(data["time"] <= np.percentile(data["time"][floor],
-                                                       90))[0]
+    early = np.nonzero(data["hw"] <= SETTLE_SHOW_SEC)[0]
+    peak = early[np.argmax(data["time"][early])] if early.size else 0
+    limit = np.percentile(data["time"][floor], 90)
+    settled = np.nonzero((data["time"] <= limit)
+                         & (np.arange(len(data["hw"])) > peak))[0]
     return data["hw"][settled[0]] * 1000.0 if settled.size else np.nan
 
 
@@ -456,16 +461,17 @@ def phase_1(ses, entries):
     ax_b.set_ylim(bottom=0)
     long_run = runs[-1][2]
     frames = max(1, int(round(1.0 / np.median(np.diff(long_run["hw"])))))
+    keep = long_run["hw"] >= FLOOR_START_SEC
     for band in ("time", "low", "mid", "ultra"):
-        values = long_run[band]
+        values = long_run[band][keep]
         smooth = np.array([np.median(values[max(0, i - frames):i + 1])
                            for i in range(len(values))])
-        ax_c.plot(long_run["hw"] / 60.0, smooth,
+        ax_c.plot(long_run["hw"][keep] / 60.0, smooth,
                   color=WONG[BAND_COLORS[band]], label=BAND_NAMES[band])
     ax_c.set_yscale("log")
     ax_c.set_xlabel(f"Tempo in {runs[-1][0]} (min)")
     ax_c.set_ylabel("Mediana Mobile 1 s (Codici)")
-    ax_c.legend(loc="upper right", ncol=4)
+    ax_c.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=4)
     panel_labels((ax_a, ax_b, ax_c))
     save_figure(ses, figure, "fig_phase1_noise_warmup")
 
@@ -552,7 +558,7 @@ def phase_2(ses, entries):
         ax_d.set_xlim(0, 25)
         ax_d.set_xlabel("Frequenza (kHz)")
         ax_d.set_ylabel("Livello Barra (dB re 1 Codice)")
-        ax_d.legend(loc="center right")
+        ax_d.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=2)
     panel_labels(axes)
     save_figure(ses, figure, "fig_phase2_known_signals")
 
@@ -565,16 +571,21 @@ def phase_3(ses, entries):
     for entry, data in runs:
         floor = data["hw"] >= FLOOR_START_SEC
         n = data["block_size"]
+        board_sec = data["hw"][-1]
         rows.append([entry["test"], n, int(entry["frame_blocks"]),
-                     entry["build"], len(data["hw"]), int(data["lost"][-1]),
-                     int(data["late"][-1]), int(np.sum(data["clip"] > 0)),
+                     entry["build"], len(data["hw"]), board_sec,
+                     data["lag"], int(data["lost"][-1]),
+                     int(data["late"][-1]), data["lost"][-1] / board_sec,
+                     data["late"][-1] / board_sec,
+                     int(np.sum(data["clip"] > 0)),
                      round(np.median(data["cyc"])), round(data["cyc"].max()),
                      np.median(data["cyc"]) / n, np.median(data["load"]),
                      data["load"].max(), round(settle_ms(data)),
                      np.median(data["mid"][floor])])
     write_table(ses, "phase3_limits",
-                ["config", "N", "frame_blocks", "build", "frames", "lost",
-                 "late", "clip_frames", "cycles_median", "cycles_max",
+                ["config", "N", "frame_blocks", "build", "frames",
+                 "board_s", "host_lag_s", "lost", "late", "lost_per_s",
+                 "late_per_s", "clip_frames", "cycles_median", "cycles_max",
                  "cycles_per_sample", "load_median_pct", "load_max_pct",
                  "settle_ms", "A_M"], rows)
     figure, (ax_a, ax_b, ax_c) = plt.subplots(1, 3,
@@ -592,13 +603,14 @@ def phase_3(ses, entries):
         cps = np.array([np.median(d["cyc"]) / d["block_size"]
                         for _, d in part])
         load = np.array([d["load"].max() for _, d in part])
-        fails = np.array([d["lost"][-1] + d["late"][-1] for _, d in part])
+        fails = np.array([(d["lost"][-1] + d["late"][-1]) / d["hw"][-1]
+                          for _, d in part])
         ax_a.plot(n[order], cps[order], "o-", ms=2.5, color=WONG[color],
                   label=label)
         ax_b.plot(n[order], load[order], "o-", ms=2.5, color=WONG[color],
                   label=label)
-        ax_c.plot(n[order], fails[order] + 1, "o-", ms=2.5, color=WONG[color],
-                  label=label)
+        ax_c.plot(n[order], fails[order] + 0.1, "o-", ms=2.5,
+                  color=WONG[color], label=label)
     sizes = sorted({data["block_size"] for _, data in runs})
     for ax_panel in (ax_a, ax_b, ax_c):
         ax_panel.set_xscale("log", base=2)
@@ -611,7 +623,7 @@ def phase_3(ses, entries):
     ax_b.axhline(100, color=WONG["vermillion"], ls=":", lw=0.5)
     ax_b.set_ylabel("Blocco più Lento (% del Blocco)")
     ax_c.set_yscale("log")
-    ax_c.set_ylabel("Persi + in Ritardo + 1")
+    ax_c.set_ylabel("(Persi + in Ritardo) al Secondo + 0,1")
     panel_labels((ax_a, ax_b, ax_c))
     save_figure(ses, figure, "fig_phase3_limits")
 
