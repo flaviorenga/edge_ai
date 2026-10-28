@@ -174,7 +174,7 @@ print(f"{port}: {count} bytes in 2 s")' 2>&1 | tail -1
 mon_open() {
   local monitor=$1 console=$2 key="OUTPUT CSV" i k csv
   [[ $monitor == "$MON_FFT" ]] && key="BANDS CSV"
-  for i in 1 2 3 4 5; do
+  for i in {1..8}; do
     mon_start "$monitor" "$console"
     for k in {1..30}; do
       sleep 0.2
@@ -300,7 +300,7 @@ run_test() {
   for attempt in 1 2; do
     console="$dir/${test}_monitor_$attempt.txt"
     if ! mon_open "$monitor" "$console"; then
-      log "RUN $test: serial port silent after 5 monitor starts"
+      log "RUN $test: monitor silent after 8 starts"
       continue
     fi
     rst || log "RESET $test: no answer from the probe"
@@ -308,7 +308,7 @@ run_test() {
     t_play=""
     if [[ -n "$sound" ]]; then
       volume_set
-      sleep 7
+      sleep 10
       t_play=$(now)
       afplay "$SOUNDS/$sound.wav" &
       PLAY_PID=$!
@@ -318,7 +318,7 @@ run_test() {
       PLAY_PID=""
       shot "$dir" "${test}_hold"
       sleep 3
-      total=$(( 10 + seconds ))
+      total=$(( 13 + seconds ))
     else
       sleep 3
       shot "$dir" "${test}_03s"

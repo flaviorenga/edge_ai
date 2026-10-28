@@ -16,9 +16,8 @@ SETTLE_SHOW_SEC = 0.6
 
 ON_START_SEC = 1.0
 ON_STOP_MARGIN_SEC = 0.5
-OFF_PRE_START_SEC = -5.0
-OFF_PRE_STOP_SEC = -0.5
-OFF_POST_MARGIN_SEC = 1.0
+OFF_START_SEC = -8.0
+OFF_STOP_SEC = -0.5
 
 ALPHA_MAIN = 0.001
 ALPHA_BACKUP = 0.01
@@ -126,9 +125,8 @@ def windows(entry, t, hw):
     t_rel = t - float(entry["t_play"])
     length = float(entry["signal_sec"])
     on = (t_rel >= ON_START_SEC) & (t_rel < length - ON_STOP_MARGIN_SEC)
-    off = (hw >= FLOOR_START_SEC) & (
-        ((t_rel >= OFF_PRE_START_SEC) & (t_rel < OFF_PRE_STOP_SEC))
-        | (t_rel >= length + OFF_POST_MARGIN_SEC))
+    off = ((hw >= FLOOR_START_SEC) & (t_rel >= OFF_START_SEC)
+           & (t_rel < OFF_STOP_SEC))
     return on, off
 
 
