@@ -23,7 +23,9 @@ LOCK="$DATA/s07_session.lock"
 ELF_NAME="s07_ADC_mic_DMA_FFT.elf"
 REF_LABEL="A_N2048_F4_Debug"
 B_LABEL="B_N2048_F4_Debug"
+SPEAKER_PATTERN="speaker|altoparlant"
 BOSE_PATTERN="bose|soundlink"
+SOURCE="mac"
 VOICE="Alice"
 FS_HZ=200000
 WRAP='import runpy, signal, sys; signal.signal(signal.SIGINT, signal.default_int_handler); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name="__main__")'
@@ -35,10 +37,6 @@ SIGNALS=(
   "S4 steps_1000Hz_-42dBFS_0dBFS 16"
   "S5 noise_4500Hz_15000Hz_-18dBFS 10"
 )
-DIST_CM=(50 100 150 200 250 300 350 400 450 500)
-DIST_TXT=("cinquanta centimetri" "un metro" "un metro e mezzo" "due metri"
-          "due metri e mezzo" "tre metri" "tre metri e mezzo" "quattro metri"
-          "quattro metri e mezzo" "cinque metri")
 
 if [[ "$MODE" == "full" ]]; then
   OFF_SEC=120
@@ -46,30 +44,24 @@ if [[ "$MODE" == "full" ]]; then
   A1_SEC=60
   S0_SEC=60
   P3_SEC=30
-  MOVE_SEC=30
-  BOSE_P2="un metro"
   CONFIGS=(A_N0128_F4_Debug A_N0256_F4_Debug A_N0512_F4_Debug
            A_N1024_F4_Debug A_N2048_F4_Debug A_N4096_F4_Debug
            A_N0256_F1_Debug A_N0512_F1_Debug A_N1024_F1_Debug
            A_N2048_F1_Debug
            A_N1024_F4_Release A_N2048_F4_Release A_N4096_F4_Release)
-  DISTANCES=(1 2 3 4 5 6 7 8 9 10)
 elif [[ "$MODE" == "trial" ]]; then
   OFF_SEC=20
   PHASE1=("A2 15" "B 30")
   A1_SEC=20
   S0_SEC=20
   P3_SEC=10
-  MOVE_SEC=15
-  BOSE_P2="cinquanta centimetri"
   CONFIGS=(A_N0256_F1_Debug A_N2048_F4_Release)
-  DISTANCES=(1 2)
 else
   print "usage: s07_session.sh trial|full [VOLUME]"
   exit 1
 fi
 
-SES="$DATA/session_$(date +%Y%m%d_%H%M%S)_$MODE"
+SES="$DATA/session_$(date +%Y%m%d_%H%M%S)_${MODE}_$SOURCE"
 LOG="$SES/session_log.txt"
 BAK="$SES/source/main.c.bak"
 mkdir -p "$SES/source" "$SES/elf" "$SES/logs" "$SES/shots"
@@ -101,13 +93,16 @@ check_audio() {
   for i in {1..24}; do
     out=$(audio_out)
     if [[ -z "$out" ]]; then log "AUDIO OUT: not readable (not verified)"; return 0; fi
-    if [[ "${out:l}" =~ "$BOSE_PATTERN" ]]; then log "AUDIO OUT: $out"; return 0; fi
-    log "AUDIO OUT: $out (not Bose)"
+    if [[ "${out:l}" =~ "$SPEAKER_PATTERN" && ! "${out:l}" =~ "$BOSE_PATTERN" ]]; then
+      log "AUDIO OUT: $out"
+      return 0
+    fi
+    log "AUDIO OUT: $out (not the Mac speakers)"
     beep error
-    speak "La cassa Bose non è collegata al Mac. Ricollegala."
+    speak "L'uscita audio non sono gli altoparlanti del Mac. Selezionali."
     sleep 5
   done
-  fail "audio output is not the Bose" "Cassa Bose non collegata."
+  fail "audio output is not the Mac speakers" "Altoparlanti del Mac non selezionati."
 }
 
 restore_main() {
@@ -404,7 +399,7 @@ trap 'exit 130' INT TERM HUP
 
 print "phase,test,start,firmware,elf,block_size,frame_blocks,build,signal,signal_sec,distance_m,volume,t_reset,t_play,csv_main,csv_spectrum,rows,attempt,status" \
   > "$SES/session.csv"
-log "SESSION $MODE | volume $VOLUME | $SES"
+log "SESSION $MODE | source $SOURCE | volume $VOLUME | $SES"
 
 if [[ -f "$LOCK" ]]; then
   OLD_BAK=$(sed -n 1p "$LOCK")
@@ -490,7 +485,7 @@ done
 log "PHASE 2"
 check_audio
 use_elf "$B_LABEL" || fail "flash $B_LABEL" "Caricamento fallito."
-speak "Fase due. La cassa resta a $BOSE_P2 dalla scheda."
+speak "Fase due. Segnali dagli altoparlanti del Mac."
 run_test 2 S0 FFT $S0_SEC
 for item in $SIGNALS; do
   parts=(${=item})
@@ -504,21 +499,6 @@ for label in $CONFIGS; do
   [[ -f "$SES/elf/$label.elf" ]] || { log "SKIP $label: no firmware"; continue; }
   use_elf "$label" || { log "SKIP $label: flash failed"; continue; }
   run_test 3 "$label" DWT $P3_SEC
-done
-
-log "PHASE 4"
-check_audio
-use_elf "$B_LABEL" || fail "flash $B_LABEL" "Caricamento fallito."
-speak "Fase quattro. Distanza."
-for i in $DISTANCES; do
-  beep move
-  speak "Sposta la cassa a ${DIST_TXT[$i]}."
-  sleep $MOVE_SEC
-  beep measure
-  speak "Misura a ${DIST_TXT[$i]}. Silenzio."
-  run_test 4 "D$(printf %03d ${DIST_CM[$i]})" FFT 0 noise_4500Hz_15000Hz_-18dBFS 10 \
-    $(printf "%.1f" $(( ${DIST_CM[$i]} / 100.0 )))
-  beep done
 done
 speak "Misure completate. Analisi in corso."
 
