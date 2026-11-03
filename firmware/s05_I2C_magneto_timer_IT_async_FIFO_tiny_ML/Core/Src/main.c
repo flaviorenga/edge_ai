@@ -40,26 +40,26 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 
-#define USER_IIS2MDC_ADDR     (0x1E << 1)
-#define USER_IIS2MDC_WHO_AM_I 0x4F
-#define USER_IIS2MDC_CFG_A    0x60
-#define USER_IIS2MDC_CFG_C    0x62
-#define USER_IIS2MDC_OUTX_L   0x68
+#define IIS2MDC_ADDRESS       (0x1E << 1)
+#define IIS2MDC_WHO_AM_I      0x4F
+#define IIS2MDC_CFG_A         0x60
+#define IIS2MDC_CFG_C         0x62
+#define IIS2MDC_OUTX_L        0x68
 
-#define USER_MAG_G_PER_LSB    0.0015f
+#define FIELD_GAUSS_PER_LSB   0.0015f
 
-#define USER_FIFO_SIZE        8
+#define FIFO_SIZE             8
 
-#define USER_STATE_IDLE       0
-#define USER_STATE_TRAIN      1
-#define USER_STATE_PREDICT    2
+#define STATE_IDLE            0
+#define STATE_TRAIN           1
+#define STATE_PREDICT         2
 
-#define USER_TRAIN_SAMPLES    400
-#define USER_EPOCHS           100
-#define USER_LR               0.05f
-#define USER_THR_FACTOR       2.0f
-#define USER_INPUT_SCALE      0.5f
-#define USER_INFER_SAMPLES    20
+#define TRAIN_SAMPLES         400
+#define EPOCHS                100
+#define LEARNING_RATE         0.05f
+#define THRESHOLD_FACTOR      2.0f
+#define INPUT_SCALE           0.5f
+#define INFERENCE_SAMPLES     20
 
 /* USER CODE END PD */
 
@@ -74,7 +74,7 @@
 
 uint8_t          raw_bytes[6];
 
-volatile int16_t mag_fifo[USER_FIFO_SIZE][3];
+volatile int16_t field_fifo[FIFO_SIZE][3];
 volatile uint8_t fifo_head = 0;
 volatile uint8_t fifo_tail = 0;
 
@@ -87,7 +87,7 @@ float            w2[3][2] = { {  0.3f, -0.2f },
                               {  0.2f,  0.1f } };
 float            b2[3]    =   {  0.0f,  0.0f,  0.0f };
 
-float            train_data[USER_TRAIN_SAMPLES][3];
+float            train_data[TRAIN_SAMPLES][3];
 
 /* USER CODE END PV */
 
@@ -95,7 +95,7 @@ float            train_data[USER_TRAIN_SAMPLES][3];
 void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
 
-float nn_error(float x_in[3], float hidden[2], float x_out[3]);
+float network_error(float x_in[3], float hidden[2], float x_out[3]);
 
 /* USER CODE END PFP */
 
@@ -113,34 +113,34 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
 
-  uint8_t  who_am_i       = 0;
-  uint8_t  config_a_value = 0x88;
-  uint8_t  config_c_value = 0x10;
-  uint8_t  key            = 0;
-  uint8_t  state          = USER_STATE_IDLE;
-  uint8_t  blink_count    = 0;
-  uint8_t  label          = 0;
-  uint8_t  infer_count    = 0;
+  uint8_t  who_am_i           = 0;
+  uint8_t  config_a_value     = 0x88;
+  uint8_t  config_c_value     = 0x10;
+  uint8_t  key                = 0;
+  uint8_t  state              = STATE_IDLE;
+  uint8_t  blink_count        = 0;
+  uint8_t  label              = 0;
+  uint8_t  inference_count    = 0;
   uint8_t  i;
   uint8_t  j;
   uint8_t  k;
 
-  uint16_t train_count    = 0;
+  uint16_t train_count        = 0;
   uint16_t epoch;
-  uint16_t s;
+  uint16_t n;
 
-  float    mag_x[3];
-  float    mag_norm[3];
-  float    train_mean[3]  = { 0.0f, 0.0f, 0.0f };
+  float    field_gauss[3];
+  float    field_normalized[3];
+  float    train_mean[3]      = { 0.0f, 0.0f, 0.0f };
   float    hidden[2];
-  float    recon[3];
-  float    grad_out[3];
-  float    grad_hidden;
-  float    err            = 0.0f;
-  float    err_max        = 0.0f;
-  float    thr            = 0.0f;
-  float    score          = 0.0f;
-  float    mag_sum[3]     = { 0.0f, 0.0f, 0.0f };
+  float    reconstruction[3];
+  float    gradient_output[3];
+  float    gradient_hidden;
+  float    error              = 0.0f;
+  float    error_max          = 0.0f;
+  float    threshold          = 0.0f;
+  float    score              = 0.0f;
+  float    field_sum[3]       = { 0.0f, 0.0f, 0.0f };
 
   char     uart_text[128];
 
@@ -176,7 +176,7 @@ int main(void)
 
   HAL_Delay(100);
 
-  HAL_I2C_Mem_Read(&hi2c2, USER_IIS2MDC_ADDR, USER_IIS2MDC_WHO_AM_I,
+  HAL_I2C_Mem_Read(&hi2c2, IIS2MDC_ADDRESS, IIS2MDC_WHO_AM_I,
                    I2C_MEMADD_SIZE_8BIT, &who_am_i, 1, 100);
 
   snprintf(uart_text, sizeof(uart_text),
@@ -185,9 +185,9 @@ int main(void)
   HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                     strlen(uart_text), HAL_MAX_DELAY);
 
-  HAL_I2C_Mem_Write(&hi2c2, USER_IIS2MDC_ADDR, USER_IIS2MDC_CFG_A,
+  HAL_I2C_Mem_Write(&hi2c2, IIS2MDC_ADDRESS, IIS2MDC_CFG_A,
                     I2C_MEMADD_SIZE_8BIT, &config_a_value, 1, 100);
-  HAL_I2C_Mem_Write(&hi2c2, USER_IIS2MDC_ADDR, USER_IIS2MDC_CFG_C,
+  HAL_I2C_Mem_Write(&hi2c2, IIS2MDC_ADDRESS, IIS2MDC_CFG_C,
                     I2C_MEMADD_SIZE_8BIT, &config_c_value, 1, 100);
 
   snprintf(uart_text, sizeof(uart_text),
@@ -209,13 +209,13 @@ int main(void)
 
     if (fifo_tail != fifo_head)
     {
-      mag_x[0]  = mag_fifo[fifo_tail][0] * USER_MAG_G_PER_LSB;
-      mag_x[1]  = mag_fifo[fifo_tail][1] * USER_MAG_G_PER_LSB;
-      mag_x[2]  = mag_fifo[fifo_tail][2] * USER_MAG_G_PER_LSB;
-      fifo_tail = (fifo_tail + 1) % USER_FIFO_SIZE;
+      field_gauss[0] = field_fifo[fifo_tail][0] * FIELD_GAUSS_PER_LSB;
+      field_gauss[1] = field_fifo[fifo_tail][1] * FIELD_GAUSS_PER_LSB;
+      field_gauss[2] = field_fifo[fifo_tail][2] * FIELD_GAUSS_PER_LSB;
+      fifo_tail      = (fifo_tail + 1) % FIFO_SIZE;
 
       /* IDLE */
-      if (state == USER_STATE_IDLE)
+      if (state == STATE_IDLE)
       {
         blink_count++;
         if (blink_count >= 10)
@@ -226,7 +226,7 @@ int main(void)
       }
 
       /* TRAIN */
-      else if (state == USER_STATE_TRAIN)
+      else if (state == STATE_TRAIN)
       {
         blink_count++;
         if (blink_count >= 10)
@@ -235,29 +235,29 @@ int main(void)
           HAL_GPIO_TogglePin(LED2_GPIO_Port, LED2_Pin);
         }
 
-        train_data[train_count][0] = mag_x[0];
-        train_data[train_count][1] = mag_x[1];
-        train_data[train_count][2] = mag_x[2];
+        train_data[train_count][0] = field_gauss[0];
+        train_data[train_count][1] = field_gauss[1];
+        train_data[train_count][2] = field_gauss[2];
         train_count++;
 
-        if ((train_count % (USER_TRAIN_SAMPLES / 10)) == 0)
+        if ((train_count % (TRAIN_SAMPLES / 10)) == 0)
         {
-          uint8_t pct     = (train_count * 100) / USER_TRAIN_SAMPLES;
-          uint8_t n_hash  = pct / 10;
-          char    bar[11] = "          ";
+          uint8_t percent    = (train_count * 100) / TRAIN_SAMPLES;
+          uint8_t hash_count = percent / 10;
+          char    bar[11]    = "          ";
 
-          for (i = 0; i < n_hash; i++)
+          for (i = 0; i < hash_count; i++)
           {
             bar[i] = '#';
           }
 
           snprintf(uart_text, sizeof(uart_text),
-                   "\rDATA COLLECTION: [%s] %d%%", bar, pct);
+                   "\rDATA COLLECTION: [%s] %d%%", bar, percent);
           HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                             strlen(uart_text), HAL_MAX_DELAY);
         }
 
-        if (train_count == USER_TRAIN_SAMPLES)
+        if (train_count == TRAIN_SAMPLES)
         {
           snprintf(uart_text, sizeof(uart_text),
                    "\r\nDATASET: %d samples\r\n\r\n", train_count);
@@ -266,44 +266,44 @@ int main(void)
 
           for (i = 0; i < 3; i++)
           {
-            for (s = 0; s < USER_TRAIN_SAMPLES; s++)
+            for (n = 0; n < TRAIN_SAMPLES; n++)
             {
-              train_mean[i] += train_data[s][i];
+              train_mean[i] += train_data[n][i];
             }
-            train_mean[i] = train_mean[i] / USER_TRAIN_SAMPLES;
+            train_mean[i] = train_mean[i] / TRAIN_SAMPLES;
 
-            for (s = 0; s < USER_TRAIN_SAMPLES; s++)
+            for (n = 0; n < TRAIN_SAMPLES; n++)
             {
-              train_data[s][i] =
-                (train_data[s][i] - train_mean[i]) / USER_INPUT_SCALE;
+              train_data[n][i] =
+                (train_data[n][i] - train_mean[i]) / INPUT_SCALE;
             }
           }
 
-          for (epoch = 0; epoch < USER_EPOCHS; epoch++)
+          for (epoch = 0; epoch < EPOCHS; epoch++)
           {
-            for (s = 0; s < USER_TRAIN_SAMPLES; s++)
+            for (n = 0; n < TRAIN_SAMPLES; n++)
             {
-              nn_error(train_data[s], hidden, recon);
+              network_error(train_data[n], hidden, reconstruction);
 
               for (k = 0; k < 3; k++)
               {
-                grad_out[k] =
-                  2.0f * (recon[k] - train_data[s][k]);
+                gradient_output[k] =
+                  2.0f * (reconstruction[k] - train_data[n][k]);
               }
 
               for (j = 0; j < 2; j++)
               {
-                grad_hidden = (grad_out[0] * w2[0][j]
-                             + grad_out[1] * w2[1][j]
-                             + grad_out[2] * w2[2][j])
-                             * (1.0f - hidden[j] * hidden[j]);
+                gradient_hidden = (gradient_output[0] * w2[0][j]
+                                 + gradient_output[1] * w2[1][j]
+                                 + gradient_output[2] * w2[2][j])
+                                 * (1.0f - hidden[j] * hidden[j]);
 
                 for (i = 0; i < 3; i++)
                 {
                   w1[j][i] -=
-                    USER_LR * grad_hidden * train_data[s][i];
+                    LEARNING_RATE * gradient_hidden * train_data[n][i];
                 }
-                b1[j] -= USER_LR * grad_hidden;
+                b1[j] -= LEARNING_RATE * gradient_hidden;
               }
 
               for (k = 0; k < 3; k++)
@@ -311,25 +311,25 @@ int main(void)
                 for (j = 0; j < 2; j++)
                 {
                   w2[k][j] -=
-                    USER_LR * grad_out[k] * hidden[j];
+                    LEARNING_RATE * gradient_output[k] * hidden[j];
                 }
-                b2[k] -= USER_LR * grad_out[k];
+                b2[k] -= LEARNING_RATE * gradient_output[k];
               }
             }
 
-            if (((epoch + 1) % (USER_EPOCHS / 10)) == 0)
+            if (((epoch + 1) % (EPOCHS / 10)) == 0)
             {
-              uint8_t pct     = ((epoch + 1) * 100) / USER_EPOCHS;
-              uint8_t n_hash  = pct / 10;
-              char    bar[11] = "          ";
+              uint8_t percent    = ((epoch + 1) * 100) / EPOCHS;
+              uint8_t hash_count = percent / 10;
+              char    bar[11]    = "          ";
 
-              for (i = 0; i < n_hash; i++)
+              for (i = 0; i < hash_count; i++)
               {
                 bar[i] = '#';
               }
 
               snprintf(uart_text, sizeof(uart_text),
-                       "\rMODEL TRAINING: [%s] %d%%", bar, pct);
+                       "\rMODEL TRAINING: [%s] %d%%", bar, percent);
               HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                                 strlen(uart_text), HAL_MAX_DELAY);
             }
@@ -340,18 +340,18 @@ int main(void)
           HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                             strlen(uart_text), HAL_MAX_DELAY);
 
-          err_max = 0.0f;
-          for (s = 0; s < USER_TRAIN_SAMPLES; s++)
+          error_max = 0.0f;
+          for (n = 0; n < TRAIN_SAMPLES; n++)
           {
-            err = nn_error(train_data[s], hidden, recon);
-            if (err > err_max)
+            error = network_error(train_data[n], hidden, reconstruction);
+            if (error > error_max)
             {
-              err_max = err;
+              error_max = error;
             }
           }
-          thr = USER_THR_FACTOR * err_max;
+          threshold = THRESHOLD_FACTOR * error_max;
 
-          state = USER_STATE_PREDICT;
+          state = STATE_PREDICT;
         }
       }
 
@@ -360,32 +360,33 @@ int main(void)
       {
         for (i = 0; i < 3; i++)
         {
-          mag_sum[i] += mag_x[i];
+          field_sum[i] += field_gauss[i];
         }
-        infer_count++;
+        inference_count++;
 
-        if (infer_count >= USER_INFER_SAMPLES)
+        if (inference_count >= INFERENCE_SAMPLES)
         {
           for (i = 0; i < 3; i++)
           {
-            mag_x[i]   = mag_sum[i] / USER_INFER_SAMPLES;
-            mag_sum[i] = 0.0f;
+            field_gauss[i] = field_sum[i] / INFERENCE_SAMPLES;
+            field_sum[i]   = 0.0f;
           }
-          infer_count = 0;
+          inference_count = 0;
 
           for (i = 0; i < 3; i++)
           {
-            mag_norm[i] = (mag_x[i] - train_mean[i]) / USER_INPUT_SCALE;
+            field_normalized[i] =
+              (field_gauss[i] - train_mean[i]) / INPUT_SCALE;
           }
 
-          err   = nn_error(mag_norm, hidden, recon);
-          score = 100.0f * err / thr;
+          error = network_error(field_normalized, hidden, reconstruction);
+          score = 100.0f * error / threshold;
           if (score > 999.0f)
           {
             score = 999.0f;
           }
 
-          if (err < thr)
+          if (error < threshold)
           {
             label = 1;
             HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_SET);
@@ -400,21 +401,22 @@ int main(void)
 
           snprintf(uart_text, sizeof(uart_text),
                    "x %6d y %6d z %6d mG | score %4d | %d          \r\n",
-                   (int)(mag_x[0] * 1000.0f), (int)(mag_x[1] * 1000.0f),
-                   (int)(mag_x[2] * 1000.0f), (int)score, label);
+                   (int)(field_gauss[0] * 1000.0f),
+                   (int)(field_gauss[1] * 1000.0f),
+                   (int)(field_gauss[2] * 1000.0f), (int)score, label);
           HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                             strlen(uart_text), HAL_MAX_DELAY);
         }
       }
     }
 
-    if (state == USER_STATE_IDLE)
+    if (state == STATE_IDLE)
     {
       if (HAL_UART_Receive(&huart2, &key, 1, 0) == HAL_OK)
       {
         if (key == 's')
         {
-          state = USER_STATE_TRAIN;
+          state = STATE_TRAIN;
           HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_SET);
 
           snprintf(uart_text, sizeof(uart_text),
@@ -488,7 +490,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
   if (htim->Instance == TIM6)
   {
-    HAL_I2C_Mem_Read_IT(&hi2c2, USER_IIS2MDC_ADDR, USER_IIS2MDC_OUTX_L,
+    HAL_I2C_Mem_Read_IT(&hi2c2, IIS2MDC_ADDRESS, IIS2MDC_OUTX_L,
                         I2C_MEMADD_SIZE_8BIT, raw_bytes, 6);
   }
 }
@@ -497,23 +499,23 @@ void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
 {
   if (hi2c->Instance == I2C2)
   {
-    uint8_t fifo_next = (fifo_head + 1) % USER_FIFO_SIZE;
+    uint8_t fifo_next = (fifo_head + 1) % FIFO_SIZE;
 
     if (fifo_next != fifo_tail)
     {
-      mag_fifo[fifo_head][0] = (int16_t)((raw_bytes[1] << 8) | raw_bytes[0]);
-      mag_fifo[fifo_head][1] = (int16_t)((raw_bytes[3] << 8) | raw_bytes[2]);
-      mag_fifo[fifo_head][2] = (int16_t)((raw_bytes[5] << 8) | raw_bytes[4]);
-      fifo_head              = fifo_next;
+      field_fifo[fifo_head][0] = (int16_t)((raw_bytes[1] << 8) | raw_bytes[0]);
+      field_fifo[fifo_head][1] = (int16_t)((raw_bytes[3] << 8) | raw_bytes[2]);
+      field_fifo[fifo_head][2] = (int16_t)((raw_bytes[5] << 8) | raw_bytes[4]);
+      fifo_head                = fifo_next;
     }
   }
 }
 
-float nn_error(float x_in[3], float hidden[2], float x_out[3])
+float network_error(float x_in[3], float hidden[2], float x_out[3])
 {
   uint8_t j;
   uint8_t k;
-  float   err = 0.0f;
+  float   error = 0.0f;
 
   for (j = 0; j < 2; j++)
   {
@@ -529,11 +531,11 @@ float nn_error(float x_in[3], float hidden[2], float x_out[3])
              + w2[k][1] * hidden[1]
              + b2[k];
 
-    err += (x_out[k] - x_in[k])
-         * (x_out[k] - x_in[k]);
+    error += (x_out[k] - x_in[k])
+           * (x_out[k] - x_in[k]);
   }
 
-  return err;
+  return error;
 }
 
 /* USER CODE END 4 */

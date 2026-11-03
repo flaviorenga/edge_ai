@@ -38,10 +38,10 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 
-#define USER_STTS22H_ADDR     (0x3F << 1)
-#define USER_STTS22H_WHO_AM_I 0x01
-#define USER_STTS22H_CTRL     0x04
-#define USER_STTS22H_TEMP_L   0x06
+#define STTS22H_ADDRESS       (0x3F << 1)
+#define STTS22H_WHO_AM_I      0x01
+#define STTS22H_CTRL          0x04
+#define STTS22H_TEMP_L        0x06
 
 /* USER CODE END PD */
 
@@ -76,11 +76,11 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
 
-  uint8_t  who_am_i       = 0;
-  uint8_t  control_config = 0x4C;
+  uint8_t  who_am_i          = 0;
+  uint8_t  control_config    = 0x4C;
   uint8_t  raw_bytes[2];
 
-  int16_t  temp_c;
+  int16_t  temperature_x100;
 
   char     uart_text[64];
 
@@ -115,7 +115,7 @@ int main(void)
 
   HAL_Delay(100);
 
-  HAL_I2C_Mem_Read(&hi2c2, USER_STTS22H_ADDR, USER_STTS22H_WHO_AM_I,
+  HAL_I2C_Mem_Read(&hi2c2, STTS22H_ADDRESS, STTS22H_WHO_AM_I,
                    I2C_MEMADD_SIZE_8BIT, &who_am_i, 1, 100);
 
   snprintf(uart_text, sizeof(uart_text),
@@ -124,7 +124,7 @@ int main(void)
   HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                     strlen(uart_text), HAL_MAX_DELAY);
 
-  HAL_I2C_Mem_Write(&hi2c2, USER_STTS22H_ADDR, USER_STTS22H_CTRL,
+  HAL_I2C_Mem_Write(&hi2c2, STTS22H_ADDRESS, STTS22H_CTRL,
                     I2C_MEMADD_SIZE_8BIT, &control_config, 1, 100);
 
   HAL_Delay(50);
@@ -139,13 +139,13 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 
-    if (HAL_I2C_Mem_Read(&hi2c2, USER_STTS22H_ADDR, USER_STTS22H_TEMP_L,
+    if (HAL_I2C_Mem_Read(&hi2c2, STTS22H_ADDRESS, STTS22H_TEMP_L,
                          I2C_MEMADD_SIZE_8BIT, raw_bytes, 2, 100) == HAL_OK)
     {
-      temp_c = (int16_t)((raw_bytes[1] << 8) | raw_bytes[0]);
+      temperature_x100 = (int16_t)((raw_bytes[1] << 8) | raw_bytes[0]);
 
       snprintf(uart_text, sizeof(uart_text), "T: %d.%02d C\r\n",
-               temp_c / 100, temp_c % 100);
+               temperature_x100 / 100, temperature_x100 % 100);
       HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                         strlen(uart_text), HAL_MAX_DELAY);
 

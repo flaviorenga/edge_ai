@@ -71,7 +71,7 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
 
-  uint8_t  i2c_addr;
+  uint8_t  i2c_address;
 
   char     uart_text[64];
 
@@ -121,18 +121,18 @@ int main(void)
   HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                     strlen(uart_text), HAL_MAX_DELAY);
 
-  for (i2c_addr = 1; i2c_addr < 128; i2c_addr++)
+  for (i2c_address = 1; i2c_address < 128; i2c_address++)
   {
-    if (i2c_addr % 16 == 0)
+    if (i2c_address % 16 == 0)
     {
-      snprintf(uart_text, sizeof(uart_text), "\r\n%02X:", i2c_addr);
+      snprintf(uart_text, sizeof(uart_text), "\r\n%02X:", i2c_address);
       HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                         strlen(uart_text), HAL_MAX_DELAY);
     }
 
-    if (HAL_I2C_IsDeviceReady(&hi2c2, i2c_addr << 1, 1, 10) == HAL_OK)
+    if (HAL_I2C_IsDeviceReady(&hi2c2, i2c_address << 1, 1, 10) == HAL_OK)
     {
-      snprintf(uart_text, sizeof(uart_text), " %02X", i2c_addr);
+      snprintf(uart_text, sizeof(uart_text), " %02X", i2c_address);
     }
     else
     {

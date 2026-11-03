@@ -45,11 +45,11 @@ def fade(t):
 def write_sound(name, signal):
     sound_path = SOUND_DIR / f"{name}.wav"
     codes = np.round(32767.0 * signal).astype(np.int16)
-    with wave.open(str(sound_path), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(PLAY_RATE_HZ)
-        w.writeframes(codes.tobytes())
+    with wave.open(str(sound_path), "wb") as wave_file:
+        wave_file.setnchannels(1)
+        wave_file.setsampwidth(2)
+        wave_file.setframerate(PLAY_RATE_HZ)
+        wave_file.writeframes(codes.tobytes())
     peak_dbfs = 20.0 * np.log10(np.abs(signal).max())
     rms_dbfs = 20.0 * np.log10(np.sqrt(np.mean(signal ** 2)))
     print(f"SOUND location: {sound_path} | {len(signal) / PLAY_RATE_HZ:.2f} s"
@@ -73,9 +73,9 @@ def make_square():
 
 def make_sweep():
     t = time_axis(SWEEP_SEC)
-    rate = np.log(SWEEP_STOP_HZ / SWEEP_START_HZ)
-    phase = (2.0 * np.pi * SWEEP_START_HZ * SWEEP_SEC / rate
-             * (np.exp(t / SWEEP_SEC * rate) - 1.0))
+    log_ratio = np.log(SWEEP_STOP_HZ / SWEEP_START_HZ)
+    phase = (2.0 * np.pi * SWEEP_START_HZ * SWEEP_SEC / log_ratio
+             * (np.exp(t / SWEEP_SEC * log_ratio) - 1.0))
     amplitude = 10.0 ** (TONE_DBFS / 20.0)
     return amplitude * np.sin(phase) * fade(t)
 
@@ -89,18 +89,19 @@ def make_noise():
     t = time_axis(DURATION_SEC)
     rng = np.random.default_rng(NOISE_SEED)
     spectrum = np.fft.rfft(rng.standard_normal(len(t)))
-    freqs = np.fft.rfftfreq(len(t), 1.0 / PLAY_RATE_HZ)
-    spectrum[(freqs < NOISE_LOW_HZ) | (freqs > NOISE_HIGH_HZ)] = 0.0
+    frequencies_hz = np.fft.rfftfreq(len(t), 1.0 / PLAY_RATE_HZ)
+    spectrum[(frequencies_hz < NOISE_LOW_HZ)
+             | (frequencies_hz > NOISE_HIGH_HZ)] = 0.0
     signal = np.fft.irfft(spectrum, len(t))
     signal *= 10.0 ** (NOISE_RMS_DBFS / 20.0) / np.sqrt(np.mean(signal ** 2))
     return signal * fade(t)
 
 
-def make_beep(freqs, note_sec, gap_sec):
+def make_beep(notes_hz, note_sec, gap_sec):
     gap = np.zeros(int(gap_sec * PLAY_RATE_HZ))
     parts = []
-    for freq in freqs:
-        parts += [make_tone(freq, BEEP_DBFS, note_sec), gap]
+    for note_hz in notes_hz:
+        parts += [make_tone(note_hz, BEEP_DBFS, note_sec), gap]
     return np.concatenate(parts)
 
 
@@ -110,5 +111,5 @@ write_sound("square_1000Hz_-12dBFS", make_square())
 write_sound("sweep_100Hz_20000Hz_-12dBFS", make_sweep())
 write_sound("steps_1000Hz_-42dBFS_0dBFS", make_steps())
 write_sound("noise_4500Hz_15000Hz_-18dBFS", make_noise())
-for name, (freqs, note_sec, gap_sec) in BEEPS.items():
-    write_sound(name, make_beep(freqs, note_sec, gap_sec))
+for name, (notes_hz, note_sec, gap_sec) in BEEPS.items():
+    write_sound(name, make_beep(notes_hz, note_sec, gap_sec))

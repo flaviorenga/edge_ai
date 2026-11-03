@@ -39,12 +39,12 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 
-#define USER_STTS22H_ADDR     (0x3F << 1)
-#define USER_STTS22H_WHO_AM_I 0x01
-#define USER_STTS22H_CTRL     0x04
-#define USER_STTS22H_TEMP_L   0x06
+#define STTS22H_ADDRESS       (0x3F << 1)
+#define STTS22H_WHO_AM_I      0x01
+#define STTS22H_CTRL          0x04
+#define STTS22H_TEMP_L        0x06
 
-#define USER_FIFO_SIZE        8
+#define FIFO_SIZE             8
 
 /* USER CODE END PD */
 
@@ -59,7 +59,7 @@
 
 uint8_t          raw_bytes[2];
 
-volatile int16_t temp_fifo[USER_FIFO_SIZE];
+volatile int16_t temperature_fifo[FIFO_SIZE];
 volatile uint8_t fifo_head = 0;
 volatile uint8_t fifo_tail = 0;
 
@@ -85,10 +85,10 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
 
-  uint8_t  who_am_i       = 0;
-  uint8_t  control_config = 0x4C;
+  uint8_t  who_am_i          = 0;
+  uint8_t  control_config    = 0x4C;
 
-  int16_t  temp_c;
+  int16_t  temperature_x100;
 
   char     uart_text[64];
 
@@ -124,7 +124,7 @@ int main(void)
 
   HAL_Delay(100);
 
-  HAL_I2C_Mem_Read(&hi2c2, USER_STTS22H_ADDR, USER_STTS22H_WHO_AM_I,
+  HAL_I2C_Mem_Read(&hi2c2, STTS22H_ADDRESS, STTS22H_WHO_AM_I,
                    I2C_MEMADD_SIZE_8BIT, &who_am_i, 1, 100);
 
   snprintf(uart_text, sizeof(uart_text),
@@ -133,7 +133,7 @@ int main(void)
   HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                     strlen(uart_text), HAL_MAX_DELAY);
 
-  HAL_I2C_Mem_Write(&hi2c2, USER_STTS22H_ADDR, USER_STTS22H_CTRL,
+  HAL_I2C_Mem_Write(&hi2c2, STTS22H_ADDRESS, STTS22H_CTRL,
                     I2C_MEMADD_SIZE_8BIT, &control_config, 1, 100);
 
   HAL_TIM_Base_Start_IT(&htim6);
@@ -150,11 +150,11 @@ int main(void)
 
     if (fifo_tail != fifo_head)
     {
-      temp_c    = temp_fifo[fifo_tail];
-      fifo_tail = (fifo_tail + 1) % USER_FIFO_SIZE;
+      temperature_x100 = temperature_fifo[fifo_tail];
+      fifo_tail        = (fifo_tail + 1) % FIFO_SIZE;
 
       snprintf(uart_text, sizeof(uart_text), "T: %d.%02d C\r\n",
-               temp_c / 100, temp_c % 100);
+               temperature_x100 / 100, temperature_x100 % 100);
       HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                         strlen(uart_text), HAL_MAX_DELAY);
 
@@ -224,7 +224,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
   if (htim->Instance == TIM6)
   {
-    if (HAL_I2C_Mem_Read_IT(&hi2c2, USER_STTS22H_ADDR, USER_STTS22H_TEMP_L,
+    if (HAL_I2C_Mem_Read_IT(&hi2c2, STTS22H_ADDRESS, STTS22H_TEMP_L,
                             I2C_MEMADD_SIZE_8BIT, raw_bytes, 2) != HAL_OK)
     {
       HAL_GPIO_TogglePin(LED2_GPIO_Port, LED2_Pin);
@@ -236,12 +236,13 @@ void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
 {
   if (hi2c->Instance == I2C2)
   {
-    uint8_t fifo_next = (fifo_head + 1) % USER_FIFO_SIZE;
+    uint8_t fifo_next = (fifo_head + 1) % FIFO_SIZE;
 
     if (fifo_next != fifo_tail)
     {
-      temp_fifo[fifo_head] = (int16_t)((raw_bytes[1] << 8) | raw_bytes[0]);
-      fifo_head            = fifo_next;
+      temperature_fifo[fifo_head] =
+        (int16_t)((raw_bytes[1] << 8) | raw_bytes[0]);
+      fifo_head                   = fifo_next;
     }
     else
     {

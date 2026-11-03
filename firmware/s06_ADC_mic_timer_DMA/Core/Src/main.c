@@ -41,17 +41,17 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 
-#define USER_BUFFER_SAMPLES   4096
-#define USER_BLOCK_SAMPLES    2048
-#define USER_SAMPLE_RATE_HZ   200000
-#define USER_CALIB_BLOCKS     293
-#define USER_WARMUP_BLOCKS    49
-#define USER_REPORT_BLOCKS    2
-#define USER_THR_ON_FACTOR    2.0f
-#define USER_THR_OFF_FACTOR   1.5f
+#define DMA_BUFFER_SIZE       4096
+#define BLOCK_SIZE            2048
+#define FS_HZ                 200000
+#define CALIBRATION_BLOCKS    293
+#define WARMUP_BLOCKS         49
+#define FRAME_BLOCKS          2
+#define THRESHOLD_ON_FACTOR   2.0f
+#define THRESHOLD_OFF_FACTOR  1.5f
 
-#define USER_TEST_DELAY_MS    0
-#define USER_ADC_MAX_CODE     16383
+#define TEST_DELAY_MS         0
+#define ADC_MAX_SCALE         16383
 
 /* USER CODE END PD */
 
@@ -64,7 +64,7 @@
 
 /* USER CODE BEGIN PV */
 
-volatile uint16_t   adc_buffer[USER_BUFFER_SAMPLES];
+volatile uint16_t   dma_buffer[DMA_BUFFER_SIZE];
 
 DMA_HandleTypeDef   dma_channel;
 DMA_QListTypeDef    dma_queue;
@@ -95,35 +95,35 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
 
-  uint8_t  half_index;
-  uint8_t  in_event            = 0;
+  uint8_t  half_ready;
+  uint8_t  in_event                   = 0;
 
-  uint16_t i;
+  uint16_t n;
 
-  uint32_t blocks_now;
-  uint32_t blocks_done         = 0;
-  uint32_t half_offset;
-  uint32_t sample;
-  uint32_t sample_sum;
-  uint32_t event_count         = 0;
-  uint32_t calib_blocks        = 0;
-  uint32_t window_blocks       = 0;
+  uint32_t blocks_snapshot;
+  uint32_t blocks_done                = 0;
+  uint32_t half_start;
+  uint32_t raw_code;
+  uint32_t code_sum;
+  uint32_t event_count                = 0;
+  uint32_t calibration_block_count    = 0;
+  uint32_t frame_block_count          = 0;
 
-  uint32_t blocks_lost         = 0;
-  uint32_t blocks_late         = 0;
-  uint32_t window_clip_samples = 0;
+  uint32_t count_lost                 = 0;
+  uint32_t count_late                 = 0;
+  uint32_t frame_clip_count           = 0;
 
-  uint64_t sample_square_sum;
+  uint64_t code_square_sum;
   uint64_t variance_n2;
 
   float    block_rms;
-  float    window_rms_peak     = 0.0f;
-  float    window_power_sum    = 0.0f;
-  float    window_rms_energy;
-  float    calib_power_sum     = 0.0f;
-  float    noise_floor_rms     = 0.0f;
-  float    thr_on_rms          = 0.0f;
-  float    thr_off_rms         = 0.0f;
+  float    frame_rms_peak             = 0.0f;
+  float    frame_power_sum            = 0.0f;
+  float    frame_rms_energy;
+  float    calibration_power_sum      = 0.0f;
+  float    noise_floor_rms            = 0.0f;
+  float    threshold_on_rms           = 0.0f;
+  float    threshold_off_rms          = 0.0f;
 
   char     uart_text[128];
 
@@ -195,13 +195,13 @@ int main(void)
   __HAL_LINKDMA(&hadc1, DMA_Handle, dma_channel);
 
   HAL_ADCEx_Calibration_Start(&hadc1, ADC_CALIB_OFFSET, ADC_SINGLE_ENDED);
-  HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buffer, USER_BUFFER_SAMPLES);
+  HAL_ADC_Start_DMA(&hadc1, (uint32_t *)dma_buffer, DMA_BUFFER_SIZE);
 
   snprintf(uart_text, sizeof(uart_text),
            "\r\nFS %d Hz | BLOCK %d | BUFFER %d | BUDGET %lu cyc\r\n",
-           USER_SAMPLE_RATE_HZ, USER_BLOCK_SAMPLES, USER_BUFFER_SAMPLES,
-           (uint32_t)USER_BLOCK_SAMPLES
-           * (SystemCoreClock / USER_SAMPLE_RATE_HZ));
+           FS_HZ, BLOCK_SIZE, DMA_BUFFER_SIZE,
+           (uint32_t)BLOCK_SIZE
+           * (SystemCoreClock / FS_HZ));
   HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                     strlen(uart_text), HAL_MAX_DELAY);
 
@@ -224,111 +224,111 @@ int main(void)
 
     if (blocks_ready != blocks_done)
     {
-      blocks_now = blocks_ready;
-      if ((blocks_now - blocks_done) > 1)
+      blocks_snapshot = blocks_ready;
+      if ((blocks_snapshot - blocks_done) > 1)
       {
-        blocks_lost += blocks_now - blocks_done - 1;
+        count_lost += blocks_snapshot - blocks_done - 1;
       }
-      blocks_done = blocks_now;
-      half_index  = ((blocks_now % 2) == 1) ? 0 : 1;
-      half_offset = half_index * USER_BLOCK_SAMPLES;
+      blocks_done = blocks_snapshot;
+      half_ready  = ((blocks_snapshot % 2) == 1) ? 0 : 1;
+      half_start  = half_ready * BLOCK_SIZE;
 
-      if (USER_TEST_DELAY_MS > 0)
+      if (TEST_DELAY_MS > 0)
       {
-        HAL_Delay(USER_TEST_DELAY_MS);
+        HAL_Delay(TEST_DELAY_MS);
       }
 
-      sample_sum        = 0;
-      sample_square_sum = 0;
-      for (i = 0; i < USER_BLOCK_SAMPLES; i++)
+      code_sum        = 0;
+      code_square_sum = 0;
+      for (n = 0; n < BLOCK_SIZE; n++)
       {
-        sample             = adc_buffer[half_offset + i];
-        sample_sum        += sample;
-        sample_square_sum += (uint64_t)sample * sample;
-        if ((sample == 0) || (sample >= USER_ADC_MAX_CODE))
+        raw_code         = dma_buffer[half_start + n];
+        code_sum        += raw_code;
+        code_square_sum += (uint64_t)raw_code * raw_code;
+        if ((raw_code == 0) || (raw_code >= ADC_MAX_SCALE))
         {
-          window_clip_samples++;
+          frame_clip_count++;
         }
       }
 
-      if (blocks_ready != blocks_now)
+      if (blocks_ready != blocks_snapshot)
       {
-        blocks_late++;
+        count_late++;
       }
 
-      variance_n2 = (uint64_t)USER_BLOCK_SAMPLES * sample_square_sum
-                  - (uint64_t)sample_sum * sample_sum;
-      block_rms   = sqrtf((float)variance_n2) / USER_BLOCK_SAMPLES;
+      variance_n2 = (uint64_t)BLOCK_SIZE * code_square_sum
+                  - (uint64_t)code_sum * code_sum;
+      block_rms   = sqrtf((float)variance_n2) / BLOCK_SIZE;
 
-      if (calib_blocks < USER_CALIB_BLOCKS)
+      if (calibration_block_count < CALIBRATION_BLOCKS)
       {
-        if (calib_blocks >= USER_WARMUP_BLOCKS)
+        if (calibration_block_count >= WARMUP_BLOCKS)
         {
-          calib_power_sum += block_rms * block_rms;
+          calibration_power_sum += block_rms * block_rms;
         }
-        calib_blocks++;
+        calibration_block_count++;
 
-        if (calib_blocks == USER_CALIB_BLOCKS)
+        if (calibration_block_count == CALIBRATION_BLOCKS)
         {
-          noise_floor_rms     = sqrtf(calib_power_sum
-                                      / (USER_CALIB_BLOCKS
-                                         - USER_WARMUP_BLOCKS));
-          thr_on_rms          = USER_THR_ON_FACTOR * noise_floor_rms;
-          thr_off_rms         = USER_THR_OFF_FACTOR * noise_floor_rms;
-          window_clip_samples = 0;
+          noise_floor_rms   = sqrtf(calibration_power_sum
+                                    / (CALIBRATION_BLOCKS
+                                       - WARMUP_BLOCKS));
+          threshold_on_rms  = THRESHOLD_ON_FACTOR * noise_floor_rms;
+          threshold_off_rms = THRESHOLD_OFF_FACTOR * noise_floor_rms;
+          frame_clip_count  = 0;
 
           snprintf(uart_text, sizeof(uart_text),
                    "FLOOR RMS %lu.%02lu | THR RMS %lu.%02lu"
                    " | THR-LO %lu.%02lu\r\n\r\n",
                    (uint32_t)(noise_floor_rms * 100.0f + 0.5f) / 100,
                    (uint32_t)(noise_floor_rms * 100.0f + 0.5f) % 100,
-                   (uint32_t)(thr_on_rms * 100.0f + 0.5f) / 100,
-                   (uint32_t)(thr_on_rms * 100.0f + 0.5f) % 100,
-                   (uint32_t)(thr_off_rms * 100.0f + 0.5f) / 100,
-                   (uint32_t)(thr_off_rms * 100.0f + 0.5f) % 100);
+                   (uint32_t)(threshold_on_rms * 100.0f + 0.5f) / 100,
+                   (uint32_t)(threshold_on_rms * 100.0f + 0.5f) % 100,
+                   (uint32_t)(threshold_off_rms * 100.0f + 0.5f) / 100,
+                   (uint32_t)(threshold_off_rms * 100.0f + 0.5f) % 100);
           HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                             strlen(uart_text), HAL_MAX_DELAY);
         }
       }
       else
       {
-        if ((in_event == 0) && (block_rms > thr_on_rms))
+        if ((in_event == 0) && (block_rms > threshold_on_rms))
         {
           in_event = 1;
           event_count++;
           HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_SET);
         }
-        else if ((in_event == 1) && (block_rms < thr_off_rms))
+        else if ((in_event == 1) && (block_rms < threshold_off_rms))
         {
           in_event = 0;
           HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_RESET);
         }
-        if (block_rms > window_rms_peak)
+        if (block_rms > frame_rms_peak)
         {
-          window_rms_peak = block_rms;
+          frame_rms_peak = block_rms;
         }
-        window_power_sum += block_rms * block_rms;
-        window_blocks++;
+        frame_power_sum += block_rms * block_rms;
+        frame_block_count++;
 
-        if (window_blocks >= USER_REPORT_BLOCKS)
+        if (frame_block_count >= FRAME_BLOCKS)
         {
-          window_rms_energy = sqrtf(window_power_sum / window_blocks);
+          frame_rms_energy = sqrtf(frame_power_sum / frame_block_count);
 
           snprintf(uart_text, sizeof(uart_text),
                    "RMS-PK %lu.%02lu | RMS-E %lu.%02lu | events %lu"
                    " | lost %lu | late %lu | clip %lu | blk %lu\r\n",
-                   (uint32_t)(window_rms_peak * 100.0f + 0.5f) / 100,
-                   (uint32_t)(window_rms_peak * 100.0f + 0.5f) % 100,
-                   (uint32_t)(window_rms_energy * 100.0f + 0.5f) / 100,
-                   (uint32_t)(window_rms_energy * 100.0f + 0.5f) % 100,
-                   event_count, blocks_lost, blocks_late,
-                   window_clip_samples, blocks_done);
+                   (uint32_t)(frame_rms_peak * 100.0f + 0.5f) / 100,
+                   (uint32_t)(frame_rms_peak * 100.0f + 0.5f) % 100,
+                   (uint32_t)(frame_rms_energy * 100.0f + 0.5f) / 100,
+                   (uint32_t)(frame_rms_energy * 100.0f + 0.5f) % 100,
+                   event_count, count_lost, count_late,
+                   frame_clip_count, blocks_done);
           HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                             strlen(uart_text), HAL_MAX_DELAY);
-          window_rms_peak     = 0.0f;
-          window_power_sum    = 0.0f;
-          window_clip_samples = 0;
-          window_blocks       = 0;
+          frame_rms_peak       = 0.0f;
+          frame_power_sum      = 0.0f;
+          frame_clip_count     = 0;
+          frame_block_count    = 0;
         }
       }
     }

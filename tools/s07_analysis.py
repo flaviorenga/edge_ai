@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 
 CLOCK_HZ = 128000000
 FS_HZ = 200000
-BIN_HZ = FS_HZ / 2048
+BIN_WIDTH_HZ = FS_HZ / 2048
 FLOOR_START_SEC = 2.0
 REF_STOP_SEC = 60.0
 SETTLE_SHOW_SEC = 0.6
@@ -68,64 +68,77 @@ FIG_WIDTH_IN = 183 / 25.4
 
 
 def read_csv(path):
-    with open(path) as f:
-        return list(csv.DictReader(f))
+    with open(path) as csv_file:
+        return list(csv.DictReader(csv_file))
 
 
 def after_reset(rows, key):
     start = 0
-    for i in range(1, len(rows)):
-        if float(rows[i][key]) < float(rows[i - 1][key]):
-            start = i
+    for row_index in range(1, len(rows)):
+        if float(rows[row_index][key]) < float(rows[row_index - 1][key]):
+            start = row_index
     return rows[start:]
 
 
-def col(rows, name):
+def read_column(rows, name):
     return np.array([float(r[name]) for r in rows])
 
 
-def epoch(rows):
+def read_epoch(rows):
     return np.array([datetime.fromisoformat(r["timestamp"]).timestamp()
                      for r in rows])
 
 
-def load_dwt(ses, entry):
-    rows = after_reset(read_csv(ses / entry["csv_main"]), "hw_time_sec")
-    data = {"hw": col(rows, "hw_time_sec"), "time": col(rows, "rms_time"),
-            "low": col(rows, "rms_low"), "mid": col(rows, "rms_mid"),
-            "ultra": col(rows, "rms_ultra"), "lost": col(rows, "count_lost"),
-            "late": col(rows, "count_late"),
-            "clip": col(rows, "frame_clip_count"),
-            "cyc": col(rows, "cycle_max"), "load": col(rows, "load_rate")}
+def load_dwt(session_dir, entry):
+    rows = after_reset(read_csv(session_dir / entry["csv_main"]),
+                       "hw_time_sec")
+    data = {"hw": read_column(rows, "hw_time_sec"),
+            "time": read_column(rows, "rms_time"),
+            "low": read_column(rows, "rms_low"),
+            "mid": read_column(rows, "rms_mid"),
+            "ultra": read_column(rows, "rms_ultra"),
+            "lost": read_column(rows, "count_lost"),
+            "late": read_column(rows, "count_late"),
+            "clip": read_column(rows, "frame_clip_count"),
+            "cyc": read_column(rows, "cycle_max"),
+            "load": read_column(rows, "load_rate")}
     data["block_size"] = int(rows[0]["block_size"])
-    data["t"] = epoch(rows)
+    data["t"] = read_epoch(rows)
     data["lag"] = (data["t"][-1] - float(entry["t_reset"])) - data["hw"][-1]
     return data
 
 
-def load_fft(ses, entry):
-    rows = after_reset(read_csv(ses / entry["csv_main"]), "hw_time_sec")
-    data = {"hw": col(rows, "hw_time_sec"), "t": epoch(rows),
-            "low": col(rows, "low_rms"), "mid": col(rows, "mid_rms"),
-            "ultra": col(rows, "ultra_rms"), "peak": col(rows, "peak_hz"),
-            "lost": col(rows, "lost"), "late": col(rows, "late"),
-            "clip": col(rows, "clip")}
-    spec = after_reset(read_csv(ses / entry["csv_spectrum"]), "hw_time_sec")
-    bar_names = [k for k in spec[0] if k.endswith("Hz")]
+def load_fft(session_dir, entry):
+    rows = after_reset(read_csv(session_dir / entry["csv_main"]),
+                       "hw_time_sec")
+    data = {"hw": read_column(rows, "hw_time_sec"), "t": read_epoch(rows),
+            "low": read_column(rows, "low_rms"),
+            "mid": read_column(rows, "mid_rms"),
+            "ultra": read_column(rows, "ultra_rms"),
+            "peak": read_column(rows, "peak_hz"),
+            "lost": read_column(rows, "lost"),
+            "late": read_column(rows, "late"),
+            "clip": read_column(rows, "clip")}
+    spectrum_rows = after_reset(read_csv(session_dir
+                                         / entry["csv_spectrum"]),
+                                "hw_time_sec")
+    bar_names = [k for k in spectrum_rows[0] if k.endswith("Hz")]
     data["bar_hz"] = np.array([float(k[:-2]) for k in bar_names])
-    data["spec_t"] = epoch(spec)
-    data["spec_hw"] = col(spec, "hw_time_sec")
-    data["spec"] = np.array([[float(r[k]) for k in bar_names] for r in spec])
+    data["spec_t"] = read_epoch(spectrum_rows)
+    data["spec_hw"] = read_column(spectrum_rows, "hw_time_sec")
+    data["spec"] = np.array([[float(r[k]) for k in bar_names]
+                             for r in spectrum_rows])
     return data
 
 
-def windows(entry, t, hw):
+def windows(entry, host_time_sec, hw_time_sec):
     if not entry["t_play"]:
-        return np.zeros(len(t), bool), hw >= FLOOR_START_SEC
-    t_rel = t - float(entry["t_play"])
-    length = float(entry["signal_sec"])
-    on = (t_rel >= ON_START_SEC) & (t_rel < length - ON_STOP_MARGIN_SEC)
-    off = ((hw >= FLOOR_START_SEC) & (t_rel >= OFF_START_SEC)
+        return (np.zeros(len(host_time_sec), bool),
+                hw_time_sec >= FLOOR_START_SEC)
+    t_rel = host_time_sec - float(entry["t_play"])
+    signal_sec = float(entry["signal_sec"])
+    on = (t_rel >= ON_START_SEC) & (t_rel < signal_sec - ON_STOP_MARGIN_SEC)
+    off = ((hw_time_sec >= FLOOR_START_SEC) & (t_rel >= OFF_START_SEC)
            & (t_rel < OFF_STOP_SEC))
     return on, off
 
@@ -137,7 +150,7 @@ def ks_distance(a, b):
     return float(np.abs(cdf_a - cdf_b).max())
 
 
-def wilson(k, n):
+def wilson_interval(k, n):
     if n == 0:
         return np.nan, np.nan
     p = k / n
@@ -158,18 +171,18 @@ def to_db(power):
 
 
 def settle_ms(data):
-    floor = data["hw"] >= FLOOR_START_SEC
-    if not floor.any():
+    floor_mask = data["hw"] >= FLOOR_START_SEC
+    if not floor_mask.any():
         return np.nan
     early = np.nonzero(data["hw"] <= SETTLE_SHOW_SEC)[0]
-    peak = early[np.argmax(data["time"][early])] if early.size else 0
-    limit = np.percentile(data["time"][floor], 90)
+    peak_index = early[np.argmax(data["time"][early])] if early.size else 0
+    limit = np.percentile(data["time"][floor_mask], 90)
     settled = np.nonzero((data["time"] <= limit)
-                         & (np.arange(len(data["hw"])) > peak))[0]
+                         & (np.arange(len(data["hw"])) > peak_index))[0]
     return data["hw"][settled[0]] * 1000.0 if settled.size else np.nan
 
 
-def find(entries, phase, test=None):
+def find_entries(entries, phase, test=None):
     found = [e for e in entries if e["phase"] == phase
              and (test is None or e["test"] == test)
              and e["status"] == "OK"]
@@ -185,25 +198,25 @@ def quantile_limit(reference, alpha):
     return limit, alpha_emp, alpha_emp if alpha_emp > 0 else 1.0 / len(ordered)
 
 
-def threshold(ses, entries):
-    entry_s0 = find(entries, "2", "S0")
-    entry_b = find(entries, "1", "B")
+def threshold(session_dir, entries):
+    entry_s0 = find_entries(entries, "2", "S0")
+    entry_b = find_entries(entries, "1", "B")
     if entry_s0 is None:
         return None
-    data_s0 = load_fft(ses, entry_s0)
+    data_s0 = load_fft(session_dir, entry_s0)
     s0 = data_s0["mid"][data_s0["hw"] >= FLOOR_START_SEC]
     check = {"t_b": np.nan, "k_s0": 0, "n_s0": len(s0), "p_s0": np.nan,
              "equivalent": False}
     if entry_b:
-        data_b = load_dwt(ses, entry_b)
-        ref_b = data_b["mid"][data_b["hw"] >= FLOOR_START_SEC]
-        t_b, _, alpha_b = quantile_limit(ref_b, ALPHA_MAIN)
+        data_b = load_dwt(session_dir, entry_b)
+        reference_b = data_b["mid"][data_b["hw"] >= FLOOR_START_SEC]
+        t_b, _, alpha_b = quantile_limit(reference_b, ALPHA_MAIN)
         k_s0 = int(np.sum(s0 > t_b))
         p_s0 = binomial_tail(k_s0, len(s0), alpha_b)
         check.update(t_b=t_b, k_s0=k_s0, p_s0=p_s0, alpha_b=alpha_b,
                      equivalent=p_s0 >= FLAG_P)
     if check["equivalent"]:
-        reference, alpha, source = ref_b, ALPHA_MAIN, "B (firmware A)"
+        reference, alpha, source = reference_b, ALPHA_MAIN, "B (firmware A)"
     else:
         reference, alpha, source = s0, ALPHA_BACKUP, "S0 (firmware B)"
     t_mid, alpha_emp, alpha_test = quantile_limit(reference, alpha)
@@ -223,32 +236,33 @@ def detection(data, entry, limit):
     p_on, p_off = np.mean(x_on ** 2), np.mean(x_off ** 2)
     snr = 10.0 * np.log10((p_on - p_off) / p_off) if p_on > p_off else np.nan
     level = 10.0 * np.log10(p_on - p_off) if p_on > p_off else np.nan
-    snr_med = (10.0 * np.log10((np.median(x_on) ** 2 - np.median(x_off) ** 2)
-                               / np.median(x_off) ** 2)
-               if np.median(x_on) > np.median(x_off) else np.nan)
-    low, high = wilson(k_on, len(x_on))
-    return {"n_on": len(x_on), "k_on": k_on, "pd": pd, "pd_low": low,
-            "pd_high": high, "detected": pd >= PD_DETECT,
+    snr_median = (10.0 * np.log10((np.median(x_on) ** 2
+                                   - np.median(x_off) ** 2)
+                                  / np.median(x_off) ** 2)
+                  if np.median(x_on) > np.median(x_off) else np.nan)
+    pd_low, pd_high = wilson_interval(k_on, len(x_on))
+    return {"n_on": len(x_on), "k_on": k_on, "pd": pd, "pd_low": pd_low,
+            "pd_high": pd_high, "detected": pd >= PD_DETECT,
             "n_off": len(x_off), "k_off": k_off, "p_fa": p_fa,
-            "flag": p_fa < FLAG_P, "snr": snr, "snr_med": snr_med,
+            "flag": p_fa < FLAG_P, "snr": snr, "snr_med": snr_median,
             "level": level, "clip_on": int(np.sum(data["clip"][on] > 0)),
             "mid_on": np.median(x_on) if len(x_on) else np.nan,
             "mid_off": np.median(x_off) if len(x_off) else np.nan}
 
 
 def mean_spectrum(data, mask_t):
-    rows = data["spec"][mask_t]
-    if not len(rows):
+    spectrum_rows = data["spec"][mask_t]
+    if not len(spectrum_rows):
         return np.full(data["spec"].shape[1], np.nan)
-    return to_db(np.mean(10.0 ** (rows / 10.0), axis=0))
+    return to_db(np.mean(10.0 ** (spectrum_rows / 10.0), axis=0))
 
 
 def spectrum_windows(data, entry):
     return windows(entry, data["spec_t"], data["spec_hw"])
 
 
-def bar_of(freq_hz):
-    return int(round(freq_hz / BIN_HZ)) // 4
+def find_bar(freq_hz):
+    return int(round(freq_hz / BIN_WIDTH_HZ)) // 4
 
 
 def harmonic_levels(data, entry):
@@ -258,8 +272,8 @@ def harmonic_levels(data, entry):
     excess = np.maximum(p_on - p_off, 1e-12)
     levels = []
     for n in HARMONICS:
-        j = bar_of(n * 1000)
-        levels.append(to_db(excess[max(j - 1, 0):j + 2].sum()))
+        bar_index = find_bar(n * 1000)
+        levels.append(to_db(excess[max(bar_index - 1, 0):bar_index + 2].sum()))
     return [(n, level - levels[0], -20.0 * np.log10(n))
             for n, level in zip(HARMONICS, levels)]
 
@@ -275,17 +289,18 @@ def step_levels(data, entry):
         level = 20.0 * np.log10(np.median(data["low"][mask]))
         clips = int(np.sum(data["clip"][mask] > 0))
         steps.append((nominal, level, clips))
-    use = [(a, b) for a, b, c in steps if b > floor_db + STEP_USE_DB
-           and c == 0]
-    slope = np.polyfit(*zip(*use), 1)[0] if len(use) >= 2 else np.nan
+    used_steps = [(a, b) for a, b, c in steps if b > floor_db + STEP_USE_DB
+                  and c == 0]
+    slope = (np.polyfit(*zip(*used_steps), 1)[0] if len(used_steps) >= 2
+             else np.nan)
     return steps, slope, floor_db
 
 
-def run_report(ses, entries, test):
+def run_report(session_dir, entries, test):
     entry = [e for e in entries if e["test"] == test][-1]
-    data = load_fft(ses, entry)
+    data = load_fft(session_dir, entry)
     on, off = windows(entry, data["t"], data["hw"])
-    print(f"\nFILE          : {ses / entry['csv_main']}")
+    print(f"\nFILE          : {session_dir / entry['csv_main']}")
     print(f"TEST          : {test} | {entry['signal']} | "
           f"d = {entry['distance_m'] or '-'} m | volume {entry['volume']}")
     print("\n1. INTEGRITY")
@@ -311,13 +326,14 @@ def run_report(ses, entries, test):
     s_on, s_off = spectrum_windows(data, entry)
     if s_on.any():
         excess = mean_spectrum(data, s_on) - mean_spectrum(data, s_off)
-        j = int(np.nanargmax(mean_spectrum(data, s_on)))
-        print(f"   PEAK BAR   : {data['bar_hz'][j]:.0f} Hz, "
-              f"{excess[j]:+.1f} dB over silence")
+        bar_index = int(np.nanargmax(mean_spectrum(data, s_on)))
+        print(f"   PEAK BAR   : {data['bar_hz'][bar_index]:.0f} Hz, "
+              f"{excess[bar_index]:+.1f} dB over silence")
     if entry["signal"].startswith("square"):
         print("\n3. HARMONICS (level vs fundamental, measured | theory)")
-        for n, rel, theory in harmonic_levels(data, entry):
-            print(f"   {n * 1000:6d} Hz  : {rel:+6.1f} dB | {theory:+6.1f} dB")
+        for n, relative_db, theory_db in harmonic_levels(data, entry):
+            print(f"   {n * 1000:6d} Hz  : {relative_db:+6.1f} dB | "
+                  f"{theory_db:+6.1f} dB")
     if entry["signal"].startswith("steps"):
         steps, slope, floor_db = step_levels(data, entry)
         print(f"\n3. STEPS (LOW band, floor {floor_db:.1f} dB re 1 code)")
@@ -325,22 +341,23 @@ def run_report(ses, entries, test):
             print(f"   {nominal:+6.1f} dBFS : {level:6.1f} dB | "
                   f"clip {clips} frames")
         print(f"   SLOPE      : {slope:.3f} dB/dB (ideal 1.000)")
-    limit = threshold(ses, entries)
+    limit = threshold(session_dir, entries)
     if entry["signal"].startswith("noise") and limit:
-        res = detection(data, entry, limit)
+        result = detection(data, entry, limit)
         print(f"\n3. DETECTION (MID > T = {limit['t_mid']:.2f}, "
               f"{limit['source']}, alpha {limit['alpha_emp']:.4f})")
-        print(f"   PD         : {res['pd']:.3f} [{res['pd_low']:.3f}, "
-              f"{res['pd_high']:.3f}] ({res['k_on']}/{res['n_on']}) -> "
-              f"{'DETECTED' if res['detected'] else 'NOT DETECTED'}")
-        print(f"   FALSE ALARM: {res['k_off']}/{res['n_off']} frames, "
-              f"p = {res['p_fa']:.4f}"
-              f"{' -> NOISY ROOM' if res['flag'] else ''}")
-        print(f"   SNR        : {res['snr']:.1f} dB (median "
-              f"{res['snr_med']:.1f} dB) | clip {res['clip_on']} frames")
+        print(f"   PD         : {result['pd']:.3f} [{result['pd_low']:.3f}, "
+              f"{result['pd_high']:.3f}] "
+              f"({result['k_on']}/{result['n_on']}) -> "
+              f"{'DETECTED' if result['detected'] else 'NOT DETECTED'}")
+        print(f"   FALSE ALARM: {result['k_off']}/{result['n_off']} frames, "
+              f"p = {result['p_fa']:.4f}"
+              f"{' -> NOISY ROOM' if result['flag'] else ''}")
+        print(f"   SNR        : {result['snr']:.1f} dB (median "
+              f"{result['snr_med']:.1f} dB) | clip {result['clip_on']} frames")
 
 
-def fmt(value, digits=2):
+def format_cell(value, digits=2):
     if isinstance(value, str):
         return value
     if value is None or (isinstance(value, float) and np.isnan(value)):
@@ -361,18 +378,18 @@ def tex_cell(text):
     return text.replace("_", "\\_").replace("%", "\\%")
 
 
-def write_table(ses, name, header, rows):
-    folder = ses / "tables"
+def write_table(session_dir, name, header, rows):
+    folder = session_dir / "tables"
     folder.mkdir(exist_ok=True)
-    cells = [[fmt(v) for v in row] for row in rows]
-    with open(folder / f"{name}.csv", "w", newline="") as f:
-        writer = csv.writer(f)
+    cells = [[format_cell(v) for v in row] for row in rows]
+    with open(folder / f"{name}.csv", "w", newline="") as csv_file:
+        writer = csv.writer(csv_file)
         writer.writerow(header)
         writer.writerows(cells)
-    with open(folder / f"{name}.tex", "w") as f:
-        f.write(" & ".join(tex_cell(h) for h in header) + " \\\\\n")
+    with open(folder / f"{name}.tex", "w") as tex_file:
+        tex_file.write(" & ".join(tex_cell(h) for h in header) + " \\\\\n")
         for row in cells:
-            f.write(" & ".join(tex_cell(c) for c in row) + " \\\\\n")
+            tex_file.write(" & ".join(tex_cell(c) for c in row) + " \\\\\n")
     print(f"\nTABLE {name}")
     widths = [max(len(h), *(len(r[i]) for r in cells))
               for i, h in enumerate(header)]
@@ -381,19 +398,20 @@ def write_table(ses, name, header, rows):
         print("  ".join(c.rjust(w) for c, w in zip(row, widths)))
 
 
-def comma(value, position):
+def format_comma(value, position):
     return f"{value:g}".replace(".", ",")
 
 
-def save_figure(ses, figure, name):
-    folder = ses / "figures"
+def save_figure(session_dir, figure, name):
+    folder = session_dir / "figures"
     folder.mkdir(exist_ok=True)
     for ax_panel in figure.axes:
         for axis, scale in ((ax_panel.xaxis, ax_panel.get_xscale()),
                             (ax_panel.yaxis, ax_panel.get_yscale())):
             labels = axis.get_ticklabels()
             if scale == "linear" and not (labels and labels[0].get_text()):
-                axis.set_major_formatter(mpl.ticker.FuncFormatter(comma))
+                axis.set_major_formatter(
+                    mpl.ticker.FuncFormatter(format_comma))
     figure.tight_layout(pad=0.4, w_pad=1.2, h_pad=0.8)
     figure.savefig(folder / f"{name}.pdf")
     figure.savefig(folder / f"{name}.png")
@@ -407,23 +425,24 @@ def panel_labels(axes):
                       fontsize=7, fontweight="bold", va="bottom")
 
 
-def phase_1(ses, entries):
-    runs = [(e["test"], e, load_dwt(ses, e)) for e in find(entries, "1")]
+def phase_1(session_dir, entries):
+    runs = [(e["test"], e, load_dwt(session_dir, e))
+            for e in find_entries(entries, "1")]
     if not runs:
         return
     rows = []
     for test, entry, data in runs:
-        floor = data["hw"] >= FLOOR_START_SEC
+        floor_mask = data["hw"] >= FLOOR_START_SEC
         rows.append([test, entry["start"], data["block_size"],
                      data["hw"][-1] - data["hw"][0], len(data["hw"]),
                      int(data["lost"][-1]), int(data["late"][-1]),
                      int(np.sum(data["clip"] > 0)), round(settle_ms(data)),
-                     np.median(data["time"][floor]),
-                     np.median(data["low"][floor]),
-                     np.median(data["mid"][floor]),
-                     np.median(data["ultra"][floor]),
+                     np.median(data["time"][floor_mask]),
+                     np.median(data["low"][floor_mask]),
+                     np.median(data["mid"][floor_mask]),
+                     np.median(data["ultra"][floor_mask]),
                      round(np.median(data["cyc"])), data["load"].max()])
-    write_table(ses, "phase1_noise_warmup",
+    write_table(session_dir, "phase1_noise_warmup",
                 ["test", "start", "N", "duration_s", "frames", "lost",
                  "late", "clip_frames", "settle_ms", "sigma", "A_L", "A_M",
                  "A_U", "cycles", "load_max_pct"], rows)
@@ -432,9 +451,9 @@ def phase_1(ses, entries):
     shades = [WONG["vermillion"], WONG["blue"], WONG["sky_blue"],
               WONG["black"]]
     for (test, entry, data), color in zip(runs, shades):
-        floor = np.median(data["time"][data["hw"] >= FLOOR_START_SEC])
+        floor_median = np.median(data["time"][data["hw"] >= FLOOR_START_SEC])
         keep = data["hw"] <= SETTLE_SHOW_SEC
-        excess = 20.0 * np.log10(data["time"][keep] / floor)
+        excess = 20.0 * np.log10(data["time"][keep] / floor_median)
         start = "Freddo" if entry["start"] == "cold" else "SWD"
         ax_a.step(np.r_[0.0, data["hw"][keep]] * 1000.0,
                   np.r_[excess[0], excess], where="pre", color=color,
@@ -444,13 +463,13 @@ def phase_1(ses, entries):
     ax_a.set_ylabel("Sopra il Fondo (dB)")
     ax_a.legend(loc="upper right")
     for i, (test, entry, data) in enumerate(runs):
-        floor = data["hw"] >= FLOOR_START_SEC
+        floor_mask = data["hw"] >= FLOOR_START_SEC
         for j, band in enumerate(("time", "low", "mid", "ultra")):
-            values = data[band][floor]
-            m = np.median(values)
-            ax_b.errorbar(j + (i - 1.5) * 0.15, m,
-                          yerr=[[m - np.percentile(values, 10)],
-                                [np.percentile(values, 90) - m]],
+            values = data[band][floor_mask]
+            median = np.median(values)
+            ax_b.errorbar(j + (i - 1.5) * 0.15, median,
+                          yerr=[[median - np.percentile(values, 10)],
+                                [np.percentile(values, 90) - median]],
                           fmt="o", ms=2, color=shades[i], elinewidth=0.5,
                           capsize=0)
     ax_b.set_xticks(range(4))
@@ -458,11 +477,12 @@ def phase_1(ses, entries):
     ax_b.set_ylabel("Fondo (Codici ADC RMS)")
     ax_b.set_ylim(bottom=0)
     long_run = runs[-1][2]
-    frames = max(1, int(round(1.0 / np.median(np.diff(long_run["hw"])))))
+    window_frames = max(1, int(round(1.0
+                                     / np.median(np.diff(long_run["hw"])))))
     keep = long_run["hw"] >= FLOOR_START_SEC
     for band in ("time", "low", "mid", "ultra"):
         values = long_run[band][keep]
-        smooth = np.array([np.median(values[max(0, i - frames):i + 1])
+        smooth = np.array([np.median(values[max(0, i - window_frames):i + 1])
                            for i in range(len(values))])
         ax_c.plot(long_run["hw"][keep] / 60.0, smooth,
                   color=WONG[BAND_COLORS[band]], label=BAND_NAMES[band])
@@ -471,11 +491,12 @@ def phase_1(ses, entries):
     ax_c.set_ylabel("Mediana Mobile 1 s (Codici)")
     ax_c.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=4)
     panel_labels((ax_a, ax_b, ax_c))
-    save_figure(ses, figure, "fig_phase1_noise_warmup")
+    save_figure(session_dir, figure, "fig_phase1_noise_warmup")
 
 
-def phase_2(ses, entries):
-    runs = {e["test"]: (e, load_fft(ses, e)) for e in find(entries, "2")}
+def phase_2(session_dir, entries):
+    runs = {e["test"]: (e, load_fft(session_dir, e))
+            for e in find_entries(entries, "2")}
     if not runs:
         return
     rows = []
@@ -489,18 +510,19 @@ def phase_2(ses, entries):
             loud = np.median(data[band][on]) if on.any() else np.nan
             cells += [quiet, loud, 20.0 * np.log10(loud / quiet)]
         rows.append(cells)
-    write_table(ses, "phase2_known_signals",
+    write_table(session_dir, "phase2_known_signals",
                 ["test", "signal", "frames", "lost", "late", "clip_on",
                  "L_off", "L_on", "L_dB", "M_off", "M_on", "M_dB", "U_off",
                  "U_on", "U_dB"], rows)
     if "S2" in runs:
-        write_table(ses, "phase2_square_harmonics",
+        write_table(session_dir, "phase2_square_harmonics",
                     ["harmonic_hz", "measured_db", "theory_db"],
-                    [[n * 1000, rel, theory] for n, rel, theory
+                    [[n * 1000, relative_db, theory_db]
+                     for n, relative_db, theory_db
                      in harmonic_levels(runs["S2"][1], runs["S2"][0])])
     if "S4" in runs:
         steps, slope, floor_db = step_levels(runs["S4"][1], runs["S4"][0])
-        write_table(ses, "phase2_steps",
+        write_table(session_dir, "phase2_steps",
                     ["nominal_dbfs", "measured_db", "clip_frames"],
                     [list(s) for s in steps])
         print(f"   SLOPE      : {slope:.3f} dB/dB (ideal 1.000)")
@@ -538,9 +560,10 @@ def phase_2(ses, entries):
         ax_c.plot(nominal[clipped], measured[clipped], "o", ms=3.5,
                   mfc="none", color=WONG["vermillion"], label="Saturo")
         top = measured[~clipped][-1] if (~clipped).any() else measured[-1]
-        ref = nominal[~clipped][-1] if (~clipped).any() else nominal[-1]
-        ax_c.plot(nominal, top + nominal - ref, ":", color=WONG["black"],
-                  label="Pendenza 1")
+        top_nominal = (nominal[~clipped][-1] if (~clipped).any()
+                       else nominal[-1])
+        ax_c.plot(nominal, top + nominal - top_nominal, ":",
+                  color=WONG["black"], label="Pendenza 1")
         ax_c.axhline(floor_db, color=WONG["black"], lw=0.4, ls="--")
         ax_c.set_xlabel("Livello Emesso (dBFS)")
         ax_c.set_ylabel("Banda Bassa (dB re 1 Codice)")
@@ -558,16 +581,16 @@ def phase_2(ses, entries):
         ax_d.set_ylabel("Livello Barra (dB re 1 Codice)")
         ax_d.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=2)
     panel_labels(axes)
-    save_figure(ses, figure, "fig_phase2_known_signals")
+    save_figure(session_dir, figure, "fig_phase2_known_signals")
 
 
-def phase_3(ses, entries):
-    runs = [(e, load_dwt(ses, e)) for e in find(entries, "3")]
+def phase_3(session_dir, entries):
+    runs = [(e, load_dwt(session_dir, e)) for e in find_entries(entries, "3")]
     if not runs:
         return
     rows = []
     for entry, data in runs:
-        floor = data["hw"] >= FLOOR_START_SEC
+        floor_mask = data["hw"] >= FLOOR_START_SEC
         n = data["block_size"]
         board_sec = data["hw"][-1]
         rows.append([entry["test"], n, int(entry["frame_blocks"]),
@@ -579,8 +602,8 @@ def phase_3(ses, entries):
                      round(np.median(data["cyc"])), round(data["cyc"].max()),
                      np.median(data["cyc"]) / n, np.median(data["load"]),
                      data["load"].max(), round(settle_ms(data)),
-                     np.median(data["mid"][floor])])
-    write_table(ses, "phase3_limits",
+                     np.median(data["mid"][floor_mask])])
+    write_table(session_dir, "phase3_limits",
                 ["config", "N", "frame_blocks", "build", "frames",
                  "board_s", "host_lag_s", "lost", "late", "lost_per_s",
                  "late_per_s", "clip_frames", "cycles_median", "cycles_max",
@@ -592,22 +615,23 @@ def phase_3(ses, entries):
               ("Debug", "1", "orange", "Debug, 1 Blocco"),
               ("Release", "4", "green", "Release, 4 Blocchi"))
     for build, blocks, color, label in groups:
-        part = [(entry, data) for entry, data in runs
-                if entry["build"] == build and entry["frame_blocks"] == blocks]
-        if not part:
+        group_runs = [(entry, data) for entry, data in runs
+                      if entry["build"] == build
+                      and entry["frame_blocks"] == blocks]
+        if not group_runs:
             continue
-        n = np.array([data["block_size"] for _, data in part])
+        n = np.array([data["block_size"] for _, data in group_runs])
         order = np.argsort(n)
-        cps = np.array([np.median(d["cyc"]) / d["block_size"]
-                        for _, d in part])
-        load = np.array([d["load"].max() for _, d in part])
-        fails = np.array([(d["lost"][-1] + d["late"][-1]) / d["hw"][-1]
-                          for _, d in part])
-        ax_a.plot(n[order], cps[order], "o-", ms=2.5, color=WONG[color],
-                  label=label)
+        cycles_per_sample = np.array([np.median(d["cyc"]) / d["block_size"]
+                                      for _, d in group_runs])
+        load = np.array([d["load"].max() for _, d in group_runs])
+        failure_rate = np.array([(d["lost"][-1] + d["late"][-1])
+                                 / d["hw"][-1] for _, d in group_runs])
+        ax_a.plot(n[order], cycles_per_sample[order], "o-", ms=2.5,
+                  color=WONG[color], label=label)
         ax_b.plot(n[order], load[order], "o-", ms=2.5, color=WONG[color],
                   label=label)
-        ax_c.plot(n[order], fails[order] + 0.1, "o-", ms=2.5,
+        ax_c.plot(n[order], failure_rate[order] + 0.1, "o-", ms=2.5,
                   color=WONG[color], label=label)
     sizes = sorted({data["block_size"] for _, data in runs})
     for ax_panel in (ax_a, ax_b, ax_c):
@@ -623,12 +647,12 @@ def phase_3(ses, entries):
     ax_c.set_yscale("log")
     ax_c.set_ylabel("(Persi + in Ritardo) al Secondo + 0,1")
     panel_labels((ax_a, ax_b, ax_c))
-    save_figure(ses, figure, "fig_phase3_limits")
+    save_figure(session_dir, figure, "fig_phase3_limits")
 
 
-def phase_4(ses, entries):
-    runs = [(e, load_fft(ses, e)) for e in find(entries, "4")]
-    limit = threshold(ses, entries)
+def phase_4(session_dir, entries):
+    runs = [(e, load_fft(session_dir, e)) for e in find_entries(entries, "4")]
+    limit = threshold(session_dir, entries)
     if limit is None:
         print("\nTHRESHOLD     : references missing (phase 1 or S0)")
         return
@@ -641,7 +665,7 @@ def phase_4(ses, entries):
     print(f"   T (MID)    : {limit['t_mid']:.2f} codes, alpha_emp "
           f"{limit['alpha_emp']:.5f} (one false frame every "
           f"{0.04096 / max(limit['alpha_test'], 1e-9):.0f} s)")
-    write_table(ses, "phase4_threshold",
+    write_table(session_dir, "phase4_threshold",
                 ["T_B", "k_S0", "n_S0", "p_S0", "equivalent", "reference",
                  "n_ref", "alpha", "T_mid", "alpha_emp"],
                 [[limit["t_b"], limit["k_s0"], limit["n_s0"],
@@ -652,11 +676,11 @@ def phase_4(ses, entries):
         return
     results = []
     for entry, data in runs:
-        res = detection(data, entry, limit)
-        res["d"] = float(entry["distance_m"])
-        results.append(res)
+        result = detection(data, entry, limit)
+        result["d"] = float(entry["distance_m"])
+        results.append(result)
     results.sort(key=lambda r: r["d"])
-    write_table(ses, "phase4_distance",
+    write_table(session_dir, "phase4_distance",
                 ["distance_m", "n_on", "Pd", "Pd_low", "Pd_high", "detected",
                  "n_off", "k_off", "p_fa", "noisy", "SNR_dB", "SNR_med_dB",
                  "level_dB", "clip_on", "MID_on", "MID_off"],
@@ -665,60 +689,64 @@ def phase_4(ses, entries):
                   r["flag"], r["snr"], r["snr_med"], r["level"],
                   r["clip_on"], r["mid_on"], r["mid_off"]]
                  for r in results])
-    d = np.array([r["d"] for r in results])
+    distances_m = np.array([r["d"] for r in results])
     pd = np.array([r["pd"] for r in results])
     hit = np.nonzero(pd >= PD_DETECT)[0]
     if not hit.size:
-        verdict = f"< {d[0]:.1f} m"
-    elif hit[-1] == len(d) - 1:
-        verdict = f">= {d[-1]:.1f} m"
+        verdict = f"< {distances_m[0]:.1f} m"
+    elif hit[-1] == len(distances_m) - 1:
+        verdict = f">= {distances_m[-1]:.1f} m"
     else:
         i = hit[-1]
-        step = d[i + 1] - d[i]
-        d50 = d[i] + (pd[i] - PD_DETECT) / (pd[i] - pd[i + 1]) * step
-        verdict = f"{d[i]:.1f} m (Pd = 0.5 at {d50:.2f} m)"
+        step = distances_m[i + 1] - distances_m[i]
+        d50 = distances_m[i] + (pd[i] - PD_DETECT) / (pd[i] - pd[i + 1]) * step
+        verdict = f"{distances_m[i]:.1f} m (Pd = 0.5 at {d50:.2f} m)"
     level = np.array([r["level"] for r in results])
     ok = np.isfinite(level)
-    slope = (np.polyfit(np.log10(d[ok]), level[ok], 1)[0]
+    slope = (np.polyfit(np.log10(distances_m[ok]), level[ok], 1)[0]
              if ok.sum() >= 2 else np.nan)
     print(f"\n   MAX DIST   : {verdict}")
     print(f"   SLOPE      : {slope:.1f} dB/decade (free field -20.0)")
-    s5 = find(entries, "2", "S5")
-    same = [r for r in results if abs(r["d"] - 1.0) < 1e-6]
-    if s5 and same:
-        ref = detection(load_fft(ses, s5), s5, limit)
-        print(f"   REPEAT 1 m : S5 {ref['snr']:.1f} dB vs D100 "
-              f"{same[0]['snr']:.1f} dB")
+    entry_s5 = find_entries(entries, "2", "S5")
+    results_1m = [r for r in results if abs(r["d"] - 1.0) < 1e-6]
+    if entry_s5 and results_1m:
+        result_s5 = detection(load_fft(session_dir, entry_s5), entry_s5, limit)
+        print(f"   REPEAT 1 m : S5 {result_s5['snr']:.1f} dB vs D100 "
+              f"{results_1m[0]['snr']:.1f} dB")
     figure, (ax_a, ax_b, ax_c) = plt.subplots(1, 3,
                                               figsize=(FIG_WIDTH_IN, 2.0))
-    low = np.array([r["pd_low"] for r in results])
-    high = np.array([r["pd_high"] for r in results])
-    ax_a.errorbar(d, pd, yerr=[np.maximum(pd - low, 0.0),
-                               np.maximum(high - pd, 0.0)], fmt="o-", ms=2.5,
-                  color=WONG["blue"], elinewidth=0.5, capsize=0)
+    pd_low = np.array([r["pd_low"] for r in results])
+    pd_high = np.array([r["pd_high"] for r in results])
+    ax_a.errorbar(distances_m, pd, yerr=[np.maximum(pd - pd_low, 0.0),
+                                         np.maximum(pd_high - pd, 0.0)],
+                  fmt="o-", ms=2.5, color=WONG["blue"], elinewidth=0.5,
+                  capsize=0)
     ax_a.axhline(PD_DETECT, color=WONG["vermillion"], ls=":", lw=0.5)
     ax_a.set_ylim(-0.02, 1.02)
     ax_a.set_xlabel("Distanza (m)")
     ax_a.set_ylabel("Probabilità di Rilevazione Pd")
     snr = np.array([r["snr"] for r in results])
-    ax_b.plot(d, snr, "o", ms=2.5, color=WONG["blue"], label="SNR Misurato")
+    ax_b.plot(distances_m, snr, "o", ms=2.5, color=WONG["blue"],
+              label="SNR Misurato")
     if np.isfinite(slope):
-        fit = np.polyfit(np.log10(d[ok]), level[ok], 1)
+        fit = np.polyfit(np.log10(distances_m[ok]), level[ok], 1)
         offset = np.nanmedian(level[ok] - snr[ok])
-        ax_b.plot(d, np.polyval(fit, np.log10(d)) - offset, ":",
+        ax_b.plot(distances_m,
+                  np.polyval(fit, np.log10(distances_m)) - offset, ":",
                   color=WONG["black"],
                   label=f"Retta {slope:.1f} dB/Decade")
     ax_b.set_xscale("log")
-    marks = [x for x in d if x in (0.5, 1.0, 2.0, 3.0, 4.0, 5.0)]
-    ax_b.set_xticks(marks)
-    ax_b.set_xticklabels([f"{x:g}".replace(".", ",") for x in marks])
+    tick_marks = [x for x in distances_m
+                  if x in (0.5, 1.0, 2.0, 3.0, 4.0, 5.0)]
+    ax_b.set_xticks(tick_marks)
+    ax_b.set_xticklabels([f"{x:g}".replace(".", ",") for x in tick_marks])
     ax_b.minorticks_off()
     ax_b.set_xlabel("Distanza (m)")
     ax_b.set_ylabel("SNR Banda Media (dB)")
     ax_b.legend(loc="upper right")
-    ax_c.plot(d, [r["mid_on"] for r in results], "o-", ms=2.5,
+    ax_c.plot(distances_m, [r["mid_on"] for r in results], "o-", ms=2.5,
               color=WONG["green"], label="Con Segnale")
-    ax_c.plot(d, [r["mid_off"] for r in results], "o-", ms=2.5,
+    ax_c.plot(distances_m, [r["mid_off"] for r in results], "o-", ms=2.5,
               color=WONG["black"], label="Silenzio")
     ax_c.axhline(limit["t_mid"], color=WONG["vermillion"], ls=":", lw=0.5,
                  label="Soglia T")
@@ -727,7 +755,7 @@ def phase_4(ses, entries):
     ax_c.set_ylabel("Banda Media, Mediana (Codici)")
     ax_c.legend(loc="upper right")
     panel_labels((ax_a, ax_b, ax_c))
-    save_figure(ses, figure, "fig_phase4_distance")
+    save_figure(session_dir, figure, "fig_phase4_distance")
 
 
 mode = sys.argv[1] if len(sys.argv) > 1 else "session"
