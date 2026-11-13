@@ -11,32 +11,69 @@
 
 ---
 
-## Nodo Acustico STWIN.box — S07
+# STWIN.box Acoustic Node · S00–S09
 
-**S07** acquisisce il segnale del microfono analogico e calcola sulla scheda **a quali frequenze** arriva il suono (FFT). Un monitor Python mostra i dati in tempo reale e li salva in file CSV.
 
-**Report S07:** [`docs/reports/s07_report.pdf`](docs/reports/s07_report.pdf), verifica sperimentale della catena di acquisizione (microfono → ADC → DMA → FFT) in due sessioni con due sorgenti sonore.
+| System | Board | Probe | ST Tools | Python |
+| :--- | :--- | :--- | :--- | :--- |
+| macOS 15.5 <br> <sub> **Apple Silicon** </sub> | STEVAL-STWINBX1 <br> <sub> **STM32U585AI** </sub> | STLINK-V3MINIE <br> <sub> **CN4 connector** </sub> | CubeProgrammer 2.23.0 · CubeMX 6.18.1 <br> <sub> **FW_U5 V1.9.0 · X-CUBE-BLE2 3.3.0** </sub> | 3.11 <br> <sub> **conda `gemmate`** </sub> |
 
-### 1. Installazione
 
-#### 1.1 Software
+| Program | What It Does | Output |
+| :--- | :--- | :--- |
+| S00 | LED blink | LED |
+| S01 | STTS22H temperature, poll-mode read | UART 115200 |
+| S02 | Temperature at each timer interrupt | UART 115200 |
+| S03 | Temperature with timer, asynchronous read and FIFO | UART 115200 |
+| S04 | I2C2 bus scan | UART 115200 |
+| S05 | IIS2MDC magnetometer and small model fit on board | UART 115200 |
+| S06 | Analog microphone: ADC + timer + DMA, events above threshold | UART 921600 |
+| S07 | 2048-point FFT, three bands | UART 921600 + graphic monitor |
+| S08 | Stop 2 and RTC wakeup every 10 s, one FFT per cycle | UART 921600 |
+| S09 | S08 + Bluetooth: result to the Mac and acquisition on command | UART 921600 + BLE |
 
-| Strumento | Versione |
-|---|---|
-| VS Code + estensione **STM32CubeIDE for Visual Studio Code** | più recente |
-| STM32CubeProgrammer | `2.23.0` |
-| STM32CubeMX | `6.18.1 + FW_U5 V1.9.0` |
-| Python (conda o di sistema) | `≥ 3.10` |
 
-> **NOTA**: CMake e Ninja sono inclusi nell'estensione ST (in `~/Library/Application Support/stm32cube/bundles`), quindi non serve installarli; STM32CubeMX serve solo per i file `.ioc`.
+> **NOTE:** *Section 0 runs only once per Mac. Each section S00–S09 stands alone: **Terminal 1** builds and flashes, **Terminal 2** opens the monitor.*
 
-#### 1.2 Ambiente
+
+### 0. Mac Setup (Only Once)
+
+
+#### 0.1 Tools
+
 
 ```bash
-# git (Xcode Command Line Tools)
 xcode-select --install
+```
 
-# Miniconda per Apple Silicon, in ~/Conda
+
+> **NOTE:** *from the web, into the default folders of the installers: VS Code, STM32CubeProgrammer 2.23.0 and STM32CubeMX 6.18.1 (st.com, myST account).*
+
+
+#### 0.2 Terminal Paths
+
+
+```bash
+cat >> "$HOME/.zshrc" <<'EOF'
+export PATH="/Applications/Visual Studio Code.app/Contents/Resources/app/bin:$PATH"
+export PATH="/Applications/STMicroelectronics/STM32Cube/STM32CubeProgrammer/STM32CubeProgrammer.app/Contents/Resources/bin:$PATH"
+export STM32_PRG_PATH="/Applications/STMicroelectronics/STM32Cube/STM32CubeProgrammer/STM32CubeProgrammer.app/Contents/Resources/bin"
+export STM32CubeMX_PATH="/Applications/STMicroelectronics/STM32CubeMX.app/Contents/Resources"
+EOF
+exec zsh
+```
+
+
+```bash
+which code STM32_Programmer_CLI
+STM32_Programmer_CLI --version
+```
+
+
+#### 0.3 Miniconda, Repository and Python Environment
+
+
+```bash
 curl -L -o "$HOME/miniconda-installer.sh" https://repo.anaconda.com/miniconda/Miniconda3-latest-MacOSX-arm64.sh
 bash "$HOME/miniconda-installer.sh" -b -p "$HOME/Conda"
 rm "$HOME/miniconda-installer.sh"
@@ -44,37 +81,306 @@ source "$HOME/Conda/bin/activate"
 conda init zsh
 exec zsh
 conda config --set auto_activate false
-
-# repository e ambiente Python
-git clone https://github.com/glfnc/gemmate-stwinbox.git ~/Gemmate/gemmate-stwinbox
-cd ~/Gemmate/gemmate-stwinbox
-conda env create -f tools/environment.yml
-conda activate gemmate
-
-# in alternativa, senza conda:
-# python3 -m venv .venv && source .venv/bin/activate && pip install -r tools/requirements.txt
 ```
 
-> **NOTA**: per usare `code .` dal Terminale, apri VS Code una volta, poi **⇧⌘P → Shell Command: Install 'code' command in PATH**.
-
-#### 1.3 Hardware
-
-- scheda fuori dalla custodia, su un panno, con il microfono **M1** libero;
-- sonda STLINK-V3MINIE sul connettore **CN4** (cavo piatto), USB-C della sonda al Mac;
-- USB-C della scheda per l'alimentazione.
-
-#### 1.4 Prima compilazione
 
 ```bash
-cd ~/Gemmate/gemmate-stwinbox/firmware/s07_ADC_mic_DMA_FFT
-code .
+git clone https://github.com/glfnc/gemmate-stwinbox.git "$HOME/Gemmate/gemmate-stwinbox"
+cd "$HOME/Gemmate/gemmate-stwinbox"
+conda env create -f tools/environment.yml
+conda activate gemmate
+pip install "bleak==3.1.0"
+python -c "import serial, numpy, matplotlib, bleak; print('ok')"
 ```
 
-> **NOTA**: in VS Code, finestra **Yes** → preset **Debug** → **⇧⌘P → CMake: Configure** → **CMake: Build**.
 
-### 2. Avvio Rapido
+#### 0.4 VS Code with STM32 Profile
 
-Il monitor `s07_python_monitor_FFT.py` legge solo il firmware con spettro, `firmware/s07_ADC_mic_DMA_FFT/test/main_test.c`. Questo file non fa parte della compilazione: i comandi lo copiano al posto di `main.c`, compilano, caricano la scheda e poi ripristinano `main.c`.
+
+```bash
+code --profile "STM32" --install-extension stmicroelectronics.stm32-vscode-extension
+code --list-extensions --show-versions --profile "STM32"
+```
+
+
+> **NOTE:** *the first time a project opens, the ST extension downloads CMake, Ninja and the compiler into `~/Library/Application Support/stm32cube/bundles`.*
+
+
+#### 0.5 CubeMX Packs (Only to Edit the `.ioc` Files)
+
+
+> **NOTE:** *STM32CubeMX → **Help → Manage embedded software packages**: STM32U5 **1.9.0** (STM32Cube MCU Packages tab) and X-CUBE-BLE2 **3.3.0** (STMicroelectronics tab).*
+
+
+```bash
+ls "$HOME/STM32Cube/Repository" | grep FW_U5
+ls "$HOME/STM32Cube/Repository/Packs/STMicroelectronics/X-CUBE-BLE2"
+```
+
+
+#### 0.6 Bluetooth (S09)
+
+
+> **NOTE:** *System Settings → **Privacy & Security → Bluetooth** → turn on **Terminal**.*
+
+
+#### 0.7 Hardware
+
+
+- board out of its case, with microphone **M1** free;
+- STLINK-V3MINIE probe on connector **CN4** (flat cable), probe USB-C to the Mac;
+- board USB-C for power.
+
+
+### S00 · `s00_GPIO_blink`
+
+LED1 and LED2 blink: a test of compiler, probe and board.
+
+
+**Open and Configure (First Time Only)**
+
+```bash
+code --profile "STM32" "$HOME/Gemmate/gemmate-stwinbox/firmware/s00_GPIO_blink"
+```
+
+> **NOTE:** *in VS Code: **Yes, I trust the authors** → **Debug** preset → **⇧⌘P → CMake: Configure**. Then VS Code can close.*
+
+
+**Terminal 1 · Build and Flash**
+
+```bash
+FW="$HOME/Gemmate/gemmate-stwinbox/firmware/s00_GPIO_blink"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s00_GPIO_blink.elf" -v -rst
+```
+
+
+### S01 · `s01_I2C_thermo_poll_sync`
+
+Reads the STTS22H thermometer on I2C2 in poll mode and prints the temperature.
+
+
+**Open and Configure (First Time Only)**
+
+```bash
+code --profile "STM32" "$HOME/Gemmate/gemmate-stwinbox/firmware/s01_I2C_thermo_poll_sync"
+```
+
+> **NOTE:** *in VS Code: **Yes, I trust the authors** → **Debug** preset → **⇧⌘P → CMake: Configure**.*
+
+
+**Terminal 2 · Monitor (Before the Flash)**
+
+```bash
+conda activate gemmate
+python -m serial.tools.miniterm "$(ls /dev/cu.usbmodem* | head -1)" 115200
+```
+
+
+**Terminal 1 · Build and Flash**
+
+```bash
+FW="$HOME/Gemmate/gemmate-stwinbox/firmware/s01_I2C_thermo_poll_sync"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s01_I2C_thermo_poll_sync.elf" -v -rst
+```
+
+> **NOTE:** *monitor exit: **Ctrl+]**.*
+
+
+### S02 · `s02_I2C_thermo_timer_IT_sync`
+
+As S01, but each read starts at a timer interrupt.
+
+
+**Open and Configure (First Time Only)**
+
+```bash
+code --profile "STM32" "$HOME/Gemmate/gemmate-stwinbox/firmware/s02_I2C_thermo_timer_IT_sync"
+```
+
+> **NOTE:** *in VS Code: **Yes, I trust the authors** → **Debug** preset → **⇧⌘P → CMake: Configure**.*
+
+
+**Terminal 2 · Monitor (Before the Flash)**
+
+```bash
+conda activate gemmate
+python -m serial.tools.miniterm "$(ls /dev/cu.usbmodem* | head -1)" 115200
+```
+
+
+**Terminal 1 · Build and Flash**
+
+```bash
+FW="$HOME/Gemmate/gemmate-stwinbox/firmware/s02_I2C_thermo_timer_IT_sync"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s02_I2C_thermo_timer_IT_sync.elf" -v -rst
+```
+
+
+### S03 · `s03_I2C_thermo_timer_IT_async_FIFO`
+
+Timer with interrupt, asynchronous I2C read and samples in a FIFO.
+
+
+**Open and Configure (First Time Only)**
+
+```bash
+code --profile "STM32" "$HOME/Gemmate/gemmate-stwinbox/firmware/s03_I2C_thermo_timer_IT_async_FIFO"
+```
+
+> **NOTE:** *in VS Code: **Yes, I trust the authors** → **Debug** preset → **⇧⌘P → CMake: Configure**.*
+
+
+**Terminal 2 · Monitor (Before the Flash)**
+
+```bash
+conda activate gemmate
+python -m serial.tools.miniterm "$(ls /dev/cu.usbmodem* | head -1)" 115200
+```
+
+
+**Terminal 1 · Build and Flash**
+
+```bash
+FW="$HOME/Gemmate/gemmate-stwinbox/firmware/s03_I2C_thermo_timer_IT_async_FIFO"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s03_I2C_thermo_timer_IT_async_FIFO.elf" -v -rst
+```
+
+
+### S04 · `s04_I2C_scanner`
+
+Scan of the 7-bit addresses of the I2C2 bus: prints the devices that answer.
+
+
+**Open and Configure (First Time Only)**
+
+```bash
+code --profile "STM32" "$HOME/Gemmate/gemmate-stwinbox/firmware/s04_I2C_scanner"
+```
+
+> **NOTE:** *in VS Code: **Yes, I trust the authors** → **Debug** preset → **⇧⌘P → CMake: Configure**.*
+
+
+**Terminal 2 · Monitor (Before the Flash)**
+
+```bash
+conda activate gemmate
+python -m serial.tools.miniterm "$(ls /dev/cu.usbmodem* | head -1)" 115200
+```
+
+
+**Terminal 1 · Build and Flash**
+
+```bash
+FW="$HOME/Gemmate/gemmate-stwinbox/firmware/s04_I2C_scanner"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s04_I2C_scanner.elf" -v -rst
+```
+
+
+### S05 · `s05_I2C_magneto_timer_IT_async_FIFO_tiny_ML`
+
+IIS2MDC magnetometer on a timer with FIFO; with the `s` key it collects data, trains a small model on board and prints a score.
+
+
+**Open and Configure (First Time Only)**
+
+```bash
+code --profile "STM32" "$HOME/Gemmate/gemmate-stwinbox/firmware/s05_I2C_magneto_timer_IT_async_FIFO_tiny_ML"
+```
+
+> **NOTE:** *in VS Code: **Yes, I trust the authors** → **Debug** preset → **⇧⌘P → CMake: Configure**.*
+
+
+**Terminal 2 · Monitor (Before the Flash)**
+
+```bash
+conda activate gemmate
+python -m serial.tools.miniterm "$(ls /dev/cu.usbmodem* | head -1)" 115200
+```
+
+
+**Terminal 1 · Build and Flash**
+
+```bash
+FW="$HOME/Gemmate/gemmate-stwinbox/firmware/s05_I2C_magneto_timer_IT_async_FIFO_tiny_ML"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s05_I2C_magneto_timer_IT_async_FIFO_tiny_ML.elf" -v -rst
+```
+
+> **NOTE:** *in Terminal 2 press **`s`**: data collection, model fit, then one line per sample with `x y z`, `score` and label.*
+
+
+### S06 · `s06_ADC_mic_timer_DMA`
+
+IMP23ABSU analog microphone: ADC1 at 200 kHz with TIM6 and DMA, threshold from the background, events and `lost`/`late`/`clip` counters.
+
+
+**Open and Configure (First Time Only)**
+
+```bash
+code --profile "STM32" "$HOME/Gemmate/gemmate-stwinbox/firmware/s06_ADC_mic_timer_DMA"
+```
+
+> **NOTE:** *in VS Code: **Yes, I trust the authors** → **Debug** preset → **⇧⌘P → CMake: Configure**.*
+
+
+**Terminal 2 · Monitor (Before the Flash)**
+
+```bash
+conda activate gemmate
+python -m serial.tools.miniterm "$(ls /dev/cu.usbmodem* | head -1)" 921600
+```
+
+
+**Terminal 1 · Build and Flash**
+
+```bash
+FW="$HOME/Gemmate/gemmate-stwinbox/firmware/s06_ADC_mic_timer_DMA"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s06_ADC_mic_timer_DMA.elf" -v -rst
+```
+
+
+### S07 · `s07_ADC_mic_DMA_FFT`
+
+2048-point FFT on board, bands 0.1–4, 4–20 and 20–80 kHz; two firmware versions (reference `main.c`, `test/main_test.c` with spectrum) and an automatic test session.
+Report: [`docs/reports/s07_report.pdf`](docs/reports/s07_report.pdf).
+
+
+**Open and Configure (First Time Only)**
+
+```bash
+code --profile "STM32" "$HOME/Gemmate/gemmate-stwinbox/firmware/s07_ADC_mic_DMA_FFT"
+```
+
+> **NOTE:** *in VS Code: **Yes, I trust the authors** → **Debug** preset → **⇧⌘P → CMake: Configure**.*
+
+
+#### S07.1 Reference + Cycle Monitor (Terminal 1)
+
+```bash
+conda activate gemmate
+R="$HOME/Gemmate/gemmate-stwinbox"
+FW="$R/firmware/s07_ADC_mic_DMA_FFT"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s07_ADC_mic_DMA_FFT.elf" -v -rst
+python "$R/tools/s07_python_monitor/s07_python_monitor_DWT.py"
+```
+
+
+#### S07.2 Spectrum + FFT Monitor (Terminal 1)
 
 ```bash
 conda activate gemmate
@@ -91,61 +397,156 @@ git -C "$R" diff --quiet -- "$FW/Core/Src/main.c" && echo "main.c ripristinato"
 python "$R/tools/s07_python_monitor/s07_python_monitor_FFT.py"
 ```
 
-- **Tasti**: `r` azzera il Max Hold, `e` esporta la figura (PDF + PNG).
-- **RESET** sulla scheda: i grafici ripartono da zero.
-- **Dati**: vanno in `tools/s07_python_monitor/data/` e restano fuori da GitHub.
+> **NOTE:** *keys: `r` resets the Max Hold, `e` exports the figure. Data in `tools/s07_python_monitor/data/`, outside GitHub.*
 
-### 3. Sessione di Test S07
 
-`tools/s07_session.sh` esegue i test S07 in un'unica sessione: compila le versioni del firmware, le carica una alla volta, riproduce i suoni di prova, registra e produce tabelle e figure. Una voce (`say` di macOS) dà le istruzioni.
+#### S07.3 Full Test Session (Terminal 1)
 
 ```bash
 conda activate gemmate
-zsh "$HOME/Gemmate/gemmate-stwinbox/tools/s07_session.sh" full 50     # oppure: trial 50 (versione breve)
+zsh "$HOME/Gemmate/gemmate-stwinbox/tools/s07_session.sh" full 50     # oppure: trial 50
 ```
 
-- **Prima di iniziare**: sonda e scheda collegate, uscita audio di macOS sugli **altoparlanti del Mac** (lo script lo controlla e altrimenti si ferma).
-- **Unico intervento manuale**: quando la voce lo chiede, stacca l'USB-C della scheda dal lato del Mac e ricollegalo quando la voce lo dice. Poi la sessione prosegue da sola fino al messaggio finale.
-- **Test**: 1, avvio e rumore di fondo; 2, segnali acustici noti; 3, limiti del firmware.
-- **Risultati**: in `tools/s07_python_monitor/data/session_<data>_<ora>_<modalità>_mac/` (log, riepilogo, tabelle, figure e CSV di ogni prova). Alla fine lo script ripristina `main.c`.
+> **NOTE:** *audio output on the **Mac speakers**. When the voice asks, unplug and reconnect the board USB-C. Results in `tools/s07_python_monitor/data/session_<data>_<ora>_<modalità>_mac/`; at the end the script restores `main.c`.*
 
-### 4. Pipeline
 
+### S08 · `s08_STOP2_RTC_mic_FFT`
+
+Stop 2 with RTC wakeup every 10 s: 0.5 s warm-up, one ADC + DMA block, FFT and one UART line.
+
+
+**Open and Configure (First Time Only)**
+
+```bash
+code --profile "STM32" "$HOME/Gemmate/gemmate-stwinbox/firmware/s08_STOP2_RTC_mic_FFT"
 ```
-Aria ─► IMP23ABSU + amplificatore TSV912 (2,75 V da LDO, PE15)
-     ─► ADC1 a 14 bit (PC1) a ogni impulso di TIM6 a 200 kHz (quarzo HSE 16 MHz → 128 MHz)
-     ─► GPDMA circolare: 2 × 2048 campioni → 1 blocco = 10,24 ms
-     ─► S07: media tolta → finestra di Hann → FFT a 2048 punti → 3 bande → una riga ogni 4 blocchi (40,96 ms)
+
+> **NOTE:** *in VS Code: **Yes, I trust the authors** → **Debug** preset → **⇧⌘P → CMake: Configure**.*
+
+
+**Terminal 2 · Monitor with Times (Before the Flash)**
+
+```bash
+conda activate gemmate
+python - "$(ls /dev/cu.usbmodem* | head -1)" <<'EOF'
+import sys, time, serial
+port = serial.Serial(sys.argv[1], 921600, timeout=1)
+last = time.time()
+while True:
+    line = port.readline().decode(errors='replace').strip()
+    if line:
+        now = time.time()
+        print(f'{now - last:6.2f} s | {line}', flush=True)
+        last = now
+EOF
 ```
 
-S07 ha due versioni del firmware in `firmware/s07_ADC_mic_DMA_FFT/`:
 
-| File | Uscita | Uso |
-|---|---|---|
-| `Core/Src/main.c` (riferimento) | 3 bande, RMS totale, `lost`/`late`/`clip`, cicli di clock per blocco | test 1 e 3 della sessione |
-| `test/main_test.c` (spettro) | 3 bande, 205 barre, frequenza di picco, `U/L` | monitor FFT e test 2 della sessione |
+**Terminal 1 · Build and Flash**
 
-### 5. Visualizzazione
+```bash
+FW="$HOME/Gemmate/gemmate-stwinbox/firmware/s08_STOP2_RTC_mic_FFT"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s08_STOP2_RTC_mic_FFT.elf" -v -rst
+```
 
-Ogni blocco ha la sua FFT; ogni riga riporta l'energia media di 4 blocchi (metodo di Bartlett), con risoluzione di 97,66 Hz.
+> **NOTE:** *after each flash, unplug the board USB-C for 5 s and reconnect it. You should see one `wake` line every 10.0 s.*
 
-- **Pannello a — bande nel tempo:** RMS delle bande Low (blu), Mid (verde) e Ultra (vermiglio) in codici ADC, scala logaritmica, ultimi 16 s.
-- **Pannello b — spettro 0–80 kHz:** livello di ognuna delle 205 barre da 390,6 Hz, in **dB re 1 codice** (0 dB = 1, +20 = 10, +40 = 100, +60 = 1000). Nero la finestra corrente, azzurro il massimo (Max Hold). Le linee verticali segnano i confini delle bande.
-- **Esempio di riferimento:** un tono a 1 kHz con RMS 100 dà Low = 100 e una barra a +40 dB. Un tono a cavallo di due barre si divide tra le due (ciascuna fino a −3 dB), mentre il valore della banda resta esatto.
 
-**Asse dei tempi:** ogni riga porta `blk`, il numero del blocco dall'avvio. Il monitor calcola `t = blk × 10,24 ms`, cioè il tempo del quarzo della scheda, esatto anche quando si perdono blocchi.
+**Terminal 1 · Power Test (`TEST_POWER = 1`, Optional)**
 
-### 6. Uscita Seriale
+```bash
+R="$HOME/Gemmate/gemmate-stwinbox"
+FW="$R/firmware/s08_STOP2_RTC_mic_FFT"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+sed -i '' -E 's/^(#define TEST_POWER[[:space:]]+)0/\11/' "$FW/Core/Src/main.c"
+grep -n "define TEST_POWER" "$FW/Core/Src/main.c"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s08_STOP2_RTC_mic_FFT.elf" -v -rst
+```
 
-| Campo | Significato | Valore atteso |
-|---|---|---|
-| `lost` | blocchi mai letti | 0 |
-| `late` | blocchi letti troppo tardi: il DMA li sta già sovrascrivendo | 0 |
-| `clip` | campioni a 0 o 16383 (saturazione) | 0 |
-| `LOW`, `MID`, `ULTRA` | RMS delle bande 0,1–3,9, 4,0–19,9 e 20,0–80,0 kHz, in codici ADC | — |
-| `peak` | frequenza più forte dell'ultimo blocco, a passi di 97,66 Hz | — |
-| `U/L` | 20·log10(Ultra / Low): negativo = basse frequenze, positivo = ultrasuoni | — |
-| `SPEC` | livelli delle 205 barre, 1 byte per barra in esadecimale: codice = 2 × (dB + 40) | — |
-| `blk` | numero del blocco, base dell'asse dei tempi | cresce |
+```bash
+git -C "$R" checkout -- "$FW/Core/Src/main.c"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s08_STOP2_RTC_mic_FFT.elf" -v -rst
+```
+
+> **NOTE:** *the first block turns on the `test` lines, the second restores `main.c` and flashes the normal version again. Power cycle after each flash.*
+
+
+### S09 · `s09_STOP2_RTC_mic_FFT_BLE`
+
+S08 + Bluetooth (BlueNRG-M2SA): the results reach the Mac as BLE notifications, and the Mac can ask for an acquisition.
+
+
+**Open and Configure (First Time Only)**
+
+```bash
+code --profile "STM32" "$HOME/Gemmate/gemmate-stwinbox/firmware/s09_STOP2_RTC_mic_FFT_BLE"
+```
+
+> **NOTE:** *in VS Code: **Yes, I trust the authors** → **Debug** preset → **⇧⌘P → CMake: Configure**.*
+
+
+**Terminal 2 · Monitor with Times (Before the Flash)**
+
+```bash
+conda activate gemmate
+python - "$(ls /dev/cu.usbmodem* | head -1)" <<'EOF'
+import sys, time, serial
+port = serial.Serial(sys.argv[1], 921600, timeout=1)
+last = time.time()
+while True:
+    line = port.readline().decode(errors='replace').strip()
+    if line:
+        now = time.time()
+        print(f'{now - last:6.2f} s | {line}', flush=True)
+        last = now
+EOF
+```
+
+
+**Terminal 1 · Build and Flash**
+
+```bash
+FW="$HOME/Gemmate/gemmate-stwinbox/firmware/s09_STOP2_RTC_mic_FFT_BLE"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s09_STOP2_RTC_mic_FFT_BLE.elf" -v -rst
+```
+
+> **NOTE:** *unplug the board USB-C for 5 s and reconnect it. In Terminal 2 you should see the line `ble | init 00 | …`, then one line `wake … | src 1 | ble 00 | …` every 10.0 s.*
+
+
+**Terminal 1 · BLE Monitor and Command**
+
+```bash
+conda activate gemmate
+python "$HOME/Gemmate/gemmate-stwinbox/tools/s09_python_monitor/s09_ble_monitor.py"
+```
+
+> **NOTE:** ***Enter** = new acquisition (`src 2` appears in Terminal 2), **Ctrl+C** = exit. ST BLE Toolbox must not be open.*
+
+
+**Terminal 1 · Power Test (`TEST_POWER = 1`, Optional)**
+
+```bash
+R="$HOME/Gemmate/gemmate-stwinbox"
+FW="$R/firmware/s09_STOP2_RTC_mic_FFT_BLE"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+sed -i '' -E 's/^(#define TEST_POWER[[:space:]]+)0/\11/' "$FW/Core/Src/main.c"
+grep -n "define TEST_POWER" "$FW/Core/Src/main.c"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s09_STOP2_RTC_mic_FFT_BLE.elf" -v -rst
+```
+
+```bash
+git -C "$R" checkout -- "$FW/Core/Src/main.c"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s09_STOP2_RTC_mic_FFT_BLE.elf" -v -rst
+```
+
+> **NOTE:** *`test | stop … | sleep … | rest …` lines at each cycle; power cycle after each flash.*
 
 ---
