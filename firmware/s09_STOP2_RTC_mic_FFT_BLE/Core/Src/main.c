@@ -32,11 +32,9 @@
 #include <math.h>
 #include "arm_math.h"
 #include "hci.h"
-#include "hci_const.h"
-#include "bluenrg_conf.h"
+#include "ble_const.h"
 #include "bluenrg1_aci.h"
 #include "bluenrg1_hci_le.h"
-#include "bluenrg1_events.h"
 
 /* USER CODE END Includes */
 
@@ -61,19 +59,18 @@
 
 #define PERIOD_MS             10000
 #define WARMUP_MS             500
+#define ADVERT_MS             1000
 #define RTC_TICK_HZ           2048
 #define WARMUP_COUNT          ((WARMUP_MS * RTC_TICK_HZ) / 1000 - 1)
-#define IDLE_COUNT            (((PERIOD_MS - WARMUP_MS) * RTC_TICK_HZ) \
-                               / 1000 - 1)
+#define ADVERT_COUNT          ((ADVERT_MS * RTC_TICK_HZ) / 1000 - 1)
+#define IDLE_COUNT            (((PERIOD_MS - WARMUP_MS - ADVERT_MS) \
+                                * RTC_TICK_HZ) / 1000 - 1)
 
 #define TEST_POWER            0
 
-#define SOURCE_RTC            1
-#define SOURCE_BLE            2
 #define BLE_VALUE_SIZE        20
-#define UUID_SERVICE          0x01
-#define UUID_RESULT           0x02
-#define UUID_COMMAND          0x03
+#define ADVERT_SIZE           (BLE_VALUE_SIZE + 4)
+#define ADVERT_INTERVAL       160
 
 /* USER CODE END PD */
 
@@ -95,20 +92,13 @@ arm_rfft_fast_instance_f32 fourier_instance;
 
 DMA_HandleTypeDef          dma_channel;
 
-volatile uint8_t           block_ready     = 0;
-volatile uint8_t           rtc_ready       = 0;
-volatile uint8_t           command_ready   = 0;
-volatile uint8_t           advertise_ready = 1;
-
-uint16_t                   command_handle;
+volatile uint8_t           block_ready = 0;
 
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
-
-void ble_event_route(void *packet);
 
 /* USER CODE END PFP */
 
@@ -128,21 +118,17 @@ int main(void)
 
   uint8_t  fourier_status;
   uint8_t  ble_status;
-  uint8_t  wake_source;
   uint8_t  hci_version;
   uint8_t  lmp_version;
-  uint8_t  ble_value[BLE_VALUE_SIZE];
-  uint8_t  local_name[4]  = {AD_TYPE_COMPLETE_LOCAL_NAME, 'S', '0', '9'};
-  uint8_t  uuid_bytes[16] = {0x17, 0x0D, 0xF9, 0xC2, 0xA4, 0xB6, 0x31, 0x8E,
-                             0x9F, 0x4D, 0x2E, 0x7C, 0x00, 0x00, 0x0B, 0x5A};
+  uint8_t  advert_data[ADVERT_SIZE] = {ADVERT_SIZE - 1,
+                                       AD_TYPE_MANUFACTURER_SPECIFIC_DATA,
+                                       0xFF, 0xFF};
 
   uint16_t n;
   uint16_t k;
   uint16_t gap_handle;
   uint16_t name_handle;
   uint16_t appearance_handle;
-  uint16_t service_handle;
-  uint16_t result_handle;
   uint16_t hci_revision;
   uint16_t manufacturer;
   uint16_t lmp_subversion;
@@ -151,8 +137,8 @@ int main(void)
   uint32_t code_sum;
 #if TEST_POWER
   uint32_t stop_flag;
-  uint32_t stop_count           = 0;
   uint32_t sleep_count;
+  uint32_t ble_irq;
 #endif
 
   float    block_mean;
@@ -169,9 +155,6 @@ int main(void)
   float    rms_ultra;
 
   char     uart_text[160];
-
-  Service_UUID_t service_uuid;
-  Char_UUID_t    char_uuid;
 
   /* USER CODE END 1 */
 
@@ -257,7 +240,7 @@ int main(void)
                     strlen(uart_text), HAL_MAX_DELAY);
 #endif
 
-  hci_init(ble_event_route, NULL);
+  hci_init(NULL, NULL);
   ble_status  = hci_reset();
   HAL_Delay(2000);
 
@@ -267,35 +250,9 @@ int main(void)
                                                    &manufacturer,
                                                    &lmp_subversion);
   ble_status |= aci_gatt_init();
-  ble_status |= aci_gap_init(GAP_PERIPHERAL_ROLE, 0, sizeof(local_name) - 1,
+  ble_status |= aci_gap_init(GAP_PERIPHERAL_ROLE, 0, 3,
                              &gap_handle, &name_handle, &appearance_handle);
-  ble_status |= aci_gatt_update_char_value(gap_handle, name_handle, 0,
-                                           sizeof(local_name) - 1,
-                                           &local_name[1]);
-
-  uuid_bytes[12] = UUID_SERVICE;
-  memcpy(service_uuid.Service_UUID_128, uuid_bytes, 16);
-  ble_status |= aci_gatt_add_service(UUID_TYPE_128, &service_uuid,
-                                     PRIMARY_SERVICE, 7, &service_handle);
-
-  uuid_bytes[12] = UUID_RESULT;
-  memcpy(char_uuid.Char_UUID_128, uuid_bytes, 16);
-  ble_status |= aci_gatt_add_char(service_handle, UUID_TYPE_128, &char_uuid,
-                                  BLE_VALUE_SIZE,
-                                  CHAR_PROP_READ | CHAR_PROP_NOTIFY,
-                                  ATTR_PERMISSION_NONE,
-                                  GATT_DONT_NOTIFY_EVENTS, 16, 0,
-                                  &result_handle);
-
-  uuid_bytes[12] = UUID_COMMAND;
-  memcpy(char_uuid.Char_UUID_128, uuid_bytes, 16);
-  ble_status |= aci_gatt_add_char(service_handle, UUID_TYPE_128, &char_uuid,
-                                  1,
-                                  CHAR_PROP_WRITE
-                                  | CHAR_PROP_WRITE_WITHOUT_RESP,
-                                  ATTR_PERMISSION_NONE,
-                                  GATT_NOTIFY_ATTRIBUTE_WRITE, 16, 0,
-                                  &command_handle);
+  EXTI->IMR1 &= ~EXTI_IMR1_IM14;
 
   snprintf(uart_text, sizeof(uart_text),
            "ble | init %02X | rev %04X | sub %04X | manuf %04X\r\n",
@@ -317,58 +274,17 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 
-    if (advertise_ready != 0)
-    {
-      advertise_ready = 0;
-      aci_gap_set_discoverable(ADV_DATA_TYPE, ADV_INTERV_MIN, ADV_INTERV_MAX,
-                               STATIC_RANDOM_ADDR, NO_WHITE_LIST_USE,
-                               sizeof(local_name), local_name, 0, NULL,
-                               0, 0);
-    }
+    HAL_SuspendTick();
+    HAL_PWREx_EnterSTOP2Mode(PWR_STOPENTRY_WFI);
 
-    __disable_irq();
-    hci_user_evt_proc();
-    while ((rtc_ready == 0) && (command_ready == 0))
-    {
-      HAL_SuspendTick();
-      HAL_PWREx_EnterSTOP2Mode(PWR_STOPENTRY_WFI);
-      SystemClock_Config();
-      __enable_irq();
-      __ISB();
-      __disable_irq();
-      hci_user_evt_proc();
-#if TEST_POWER
-      stop_count++;
-#endif
-    }
-    __enable_irq();
-
-    wake_source = (command_ready != 0) ? SOURCE_BLE : SOURCE_RTC;
     HAL_GPIO_WritePin(LDO_EN_GPIO_Port, LDO_EN_Pin, GPIO_PIN_SET);
     HAL_RTCEx_SetWakeUpTimer_IT(&hrtc, WARMUP_COUNT,
                                 RTC_WAKEUPCLOCK_RTCCLK_DIV16, 0);
-    rtc_ready = 0;
+    HAL_PWREx_EnterSTOP2Mode(PWR_STOPENTRY_WFI);
 
-    __disable_irq();
-    while (rtc_ready == 0)
-    {
-      HAL_SuspendTick();
-      HAL_PWREx_EnterSTOP2Mode(PWR_STOPENTRY_WFI);
-      SystemClock_Config();
-      __enable_irq();
-      __ISB();
-      __disable_irq();
-      hci_user_evt_proc();
-#if TEST_POWER
-      stop_count++;
-#endif
-    }
-    __enable_irq();
-
-    HAL_RTCEx_SetWakeUpTimer_IT(&hrtc, IDLE_COUNT,
+    HAL_RTCEx_SetWakeUpTimer_IT(&hrtc, ADVERT_COUNT,
                                 RTC_WAKEUPCLOCK_RTCCLK_DIV16, 0);
-    rtc_ready     = 0;
-    command_ready = 0;
+    SystemClock_Config();
 #if TEST_POWER
     stop_flag   = ((PWR->SR & PWR_SR_STOPF) != 0) ? 1 : 0;
     PWR->SR     = PWR_SR_CSSF;
@@ -449,18 +365,44 @@ int main(void)
     rms_ultra = sqrtf(rms_scale * power_ultra);
     wake_count++;
 
-    memcpy(&ble_value[0],  &wake_count, 4);
-    memcpy(&ble_value[4],  &rms_time,   4);
-    memcpy(&ble_value[8],  &rms_low,    4);
-    memcpy(&ble_value[12], &rms_mid,    4);
-    memcpy(&ble_value[16], &rms_ultra,  4);
-    ble_status = aci_gatt_update_char_value(service_handle, result_handle, 0,
-                                            BLE_VALUE_SIZE, ble_value);
+    memcpy(&advert_data[4],  &wake_count, 4);
+    memcpy(&advert_data[8],  &rms_time,   4);
+    memcpy(&advert_data[12], &rms_low,    4);
+    memcpy(&advert_data[16], &rms_mid,    4);
+    memcpy(&advert_data[20], &rms_ultra,  4);
+
+#if TEST_POWER
+    ble_irq = ((EXTI->RPR1 & EXTI_RPR1_RPIF14) != 0) ? 1 : 0;
+#endif
+    EXTI->IMR1 |= EXTI_IMR1_IM14;
+    ble_status  = aci_gap_set_discoverable(ADV_NONCONN_IND,
+                                           ADVERT_INTERVAL, ADVERT_INTERVAL,
+                                           STATIC_RANDOM_ADDR,
+                                           NO_WHITE_LIST_USE,
+                                           0, NULL, 0, NULL, 0, 0);
+    ble_status |= aci_gap_update_adv_data(ADVERT_SIZE, advert_data);
+    EXTI->IMR1 &= ~EXTI_IMR1_IM14;
+
+    HAL_SuspendTick();
+    HAL_PWREx_EnterSTOP2Mode(PWR_STOPENTRY_WFI);
+
+    HAL_RTCEx_SetWakeUpTimer_IT(&hrtc, IDLE_COUNT,
+                                RTC_WAKEUPCLOCK_RTCCLK_DIV16, 0);
+    SystemClock_Config();
+#if TEST_POWER
+    stop_flag += ((PWR->SR & PWR_SR_STOPF) != 0) ? 1 : 0;
+    PWR->SR    = PWR_SR_CSSF;
+    ble_irq   += ((EXTI->RPR1 & EXTI_RPR1_RPIF14) != 0) ? 1 : 0;
+#endif
+    EXTI->IMR1 |= EXTI_IMR1_IM14;
+    ble_status |= aci_gap_set_non_discoverable();
+    hci_user_evt_proc();
+    EXTI->IMR1 &= ~EXTI_IMR1_IM14;
 
     snprintf(uart_text, sizeof(uart_text),
-             "wake %lu | src %d | ble %02X | time %lu.%02lu | low %lu.%02lu"
-             " | mid %lu.%02lu | ultra %lu.%02lu\r\n",
-             wake_count, wake_source, ble_status,
+             "wake %lu | time %lu.%02lu | low %lu.%02lu | mid %lu.%02lu"
+             " | ultra %lu.%02lu | ble %02X\r\n",
+             wake_count,
              (uint32_t)(rms_time * 100.0f + 0.5f) / 100,
              (uint32_t)(rms_time * 100.0f + 0.5f) % 100,
              (uint32_t)(rms_low * 100.0f + 0.5f) / 100,
@@ -468,16 +410,16 @@ int main(void)
              (uint32_t)(rms_mid * 100.0f + 0.5f) / 100,
              (uint32_t)(rms_mid * 100.0f + 0.5f) % 100,
              (uint32_t)(rms_ultra * 100.0f + 0.5f) / 100,
-             (uint32_t)(rms_ultra * 100.0f + 0.5f) % 100);
+             (uint32_t)(rms_ultra * 100.0f + 0.5f) % 100,
+             ble_status);
     HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                       strlen(uart_text), HAL_MAX_DELAY);
 #if TEST_POWER
     snprintf(uart_text, sizeof(uart_text),
-             "test | stop %lu | sleep %lu | rest %lu\r\n",
-             stop_flag, sleep_count, stop_count);
+             "test | stop %lu | sleep %lu | irq %lu\r\n",
+             stop_flag, sleep_count, ble_irq);
     HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                       strlen(uart_text), HAL_MAX_DELAY);
-    stop_count = 0;
 #endif
 
   }
@@ -558,86 +500,6 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 void GPDMA1_Channel0_IRQHandler(void)
 {
   HAL_DMA_IRQHandler(&dma_channel);
-}
-
-void HAL_RTCEx_WakeUpTimerEventCallback(RTC_HandleTypeDef *rtc_handle)
-{
-  UNUSED(rtc_handle);
-  rtc_ready = 1;
-}
-
-void hci_disconnection_complete_event(uint8_t Status,
-                                      uint16_t Connection_Handle,
-                                      uint8_t Reason)
-{
-  UNUSED(Status);
-  UNUSED(Connection_Handle);
-  UNUSED(Reason);
-  advertise_ready = 1;
-}
-
-void aci_gatt_attribute_modified_event(uint16_t Connection_Handle,
-                                       uint16_t Attr_Handle,
-                                       uint16_t Offset,
-                                       uint16_t Attr_Data_Length,
-                                       uint8_t Attr_Data[])
-{
-  UNUSED(Connection_Handle);
-  UNUSED(Offset);
-  UNUSED(Attr_Data_Length);
-  UNUSED(Attr_Data);
-  if (Attr_Handle == command_handle + 1)
-  {
-    command_ready = 1;
-  }
-}
-
-void ble_event_route(void *packet)
-{
-  uint32_t           i;
-  hci_spi_pckt      *hci_packet   = (hci_spi_pckt *)packet;
-  hci_event_pckt    *event_packet = (hci_event_pckt *)hci_packet->data;
-  evt_le_meta_event *meta_event   = (evt_le_meta_event *)event_packet->data;
-  evt_blue_aci      *vendor_event = (evt_blue_aci *)event_packet->data;
-
-  if (hci_packet->type == HCI_EVENT_PKT)
-  {
-    if (event_packet->evt == EVT_LE_META_EVENT)
-    {
-      for (i = 0; i < sizeof(hci_le_meta_events_table)
-                      / sizeof(hci_le_meta_events_table[0]); i++)
-      {
-        if (meta_event->subevent == hci_le_meta_events_table[i].evt_code)
-        {
-          hci_le_meta_events_table[i].process((void *)meta_event->data);
-        }
-      }
-    }
-    else if (event_packet->evt == EVT_VENDOR)
-    {
-      for (i = 0; i < sizeof(hci_vendor_specific_events_table)
-                      / sizeof(hci_vendor_specific_events_table[0]); i++)
-      {
-        if (vendor_event->ecode
-            == hci_vendor_specific_events_table[i].evt_code)
-        {
-          hci_vendor_specific_events_table[i].process(
-            (void *)vendor_event->data);
-        }
-      }
-    }
-    else
-    {
-      for (i = 0; i < sizeof(hci_events_table)
-                      / sizeof(hci_events_table[0]); i++)
-      {
-        if (event_packet->evt == hci_events_table[i].evt_code)
-        {
-          hci_events_table[i].process((void *)event_packet->data);
-        }
-      }
-    }
-  }
 }
 
 /* USER CODE END 4 */
