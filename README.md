@@ -11,7 +11,7 @@
 
 ---
 
-# STWIN.box Acoustic Node · S00–S09
+# STWIN.box Acoustic Node · S00–S10
 
 
 | System | Board | Probe | ST Tools | Python |
@@ -30,10 +30,11 @@
 | S06 | Analog microphone: ADC + timer + DMA, events above threshold | UART 921600 |
 | S07 | 2048-point FFT, three bands | UART 921600 + graphic monitor |
 | S08 | Stop 2 and RTC wakeup every 10 s, one FFT per cycle | UART 921600 |
-| S09 | S08 + Bluetooth: result to the Mac and acquisition on command | UART 921600 + BLE |
+| S09 | S08 + Bluetooth: result to the Mac by BLE advertisement | UART 921600 + BLE |
+| S10 | S08 + Wi-Fi: result to the Mac by UDP | UART 921600 + Wi-Fi |
 
 
-> **NOTE:** *Section 0 runs only once per Mac. Each section S00–S09 stands alone: **Terminal 1** builds and flashes, **Terminal 2** opens the monitor.*
+> **NOTE:** *Section 0 runs only once per Mac. Each section S00–S10 stands alone: **Terminal 1** builds and flashes, **Terminal 2** opens the monitor.*
 
 
 ### 0. Mac Setup (Only Once)
@@ -477,7 +478,7 @@ STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s08_STOP2_RTC_mic_F
 
 ### S09 · `s09_STOP2_RTC_mic_FFT_BLE`
 
-S08 + Bluetooth (BlueNRG-M2SA): the results reach the Mac as BLE notifications, and the Mac can ask for an acquisition.
+S08 + Bluetooth (BlueNRG-M2SA): after each FFT the result goes to the Mac in a short non-connectable BLE advertisement; only the RTC wakes the board.
 
 
 **Open and Configure (First Time Only)**
@@ -516,17 +517,17 @@ NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -nam
 STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s09_STOP2_RTC_mic_FFT_BLE.elf" -v -rst
 ```
 
-> **NOTE:** *unplug the board USB-C for 5 s and reconnect it. In Terminal 2 you should see the line `ble | init 00 | …`, then one line `wake … | src 1 | ble 00 | …` every 10.0 s.*
+> **NOTE:** *unplug the board USB-C for 5 s and reconnect it. In Terminal 2 you should see the line `ble | init 00 | …`, then one line `wake … | ble 00` every 10.0 s.*
 
 
-**Terminal 1 · BLE Monitor and Command**
+**Terminal 1 · BLE Monitor**
 
 ```bash
 conda activate gemmate
 python "$HOME/Gemmate/gemmate-stwinbox/tools/s09_python_monitor/s09_ble_monitor.py"
 ```
 
-> **NOTE:** ***Enter** = new acquisition (`src 2` appears in Terminal 2), **Ctrl+C** = exit. ST BLE Toolbox must not be open.*
+> **NOTE:** *one data line per `wake` with the same values as Terminal 2, then one `burst` line; **Ctrl+C** = exit.*
 
 
 **Terminal 1 · Power Test (`TEST_POWER = 1`, Optional)**
@@ -547,6 +548,101 @@ git -C "$R" checkout -- "$FW/Core/Src/main.c"
 STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s09_STOP2_RTC_mic_FFT_BLE.elf" -v -rst
 ```
 
-> **NOTE:** *`test | stop … | sleep … | rest …` lines at each cycle; power cycle after each flash.*
+> **NOTE:** *`test | stop 2 | sleep 1 | irq 0` lines at each cycle; power cycle after each flash.*
+
+
+### S10 · `s10_STOP2_RTC_mic_FFT_WiFi`
+
+S08 + Wi-Fi (EMW3080, ST `mx_wifi` driver): after each FFT the result reaches the Mac as one UDP packet; only the RTC wakes the board.
+
+
+**Wi-Fi Setup (First Time Only)**
+
+```bash
+ipconfig getifaddr en0
+cat > "$HOME/Gemmate/gemmate-stwinbox/firmware/s10_STOP2_RTC_mic_FFT_WiFi/WiFi/wifi_config.h" <<'EOF'
+#ifndef WIFI_CONFIG_H
+#define WIFI_CONFIG_H
+
+#define WIFI_SSID         "NOME_RETE"
+#define WIFI_PASSWORD     "PASSWORD_RETE"
+#define WIFI_DEST_IP      {192, 168, 1, 20}
+#define WIFI_DEST_PORT    5010
+
+#endif /* WIFI_CONFIG_H */
+EOF
+```
+
+> **NOTE:** *WPA2-Personal network at 2.4 GHz, the same one as the Mac. In `wifi_config.h` write the network name, its password and the Mac IP from the first command; the file stays out of GitHub.*
+
+
+**Open and Configure (First Time Only)**
+
+```bash
+code --profile "STM32" "$HOME/Gemmate/gemmate-stwinbox/firmware/s10_STOP2_RTC_mic_FFT_WiFi"
+```
+
+> **NOTE:** *in VS Code: **Yes, I trust the authors** → **Debug** preset → **⇧⌘P → CMake: Configure**.*
+
+
+**Terminal 2 · Monitor with Times (Before the Flash)**
+
+```bash
+conda activate gemmate
+python - "$(ls /dev/cu.usbmodem* | head -1)" <<'EOF'
+import sys, time, serial
+port = serial.Serial(sys.argv[1], 921600, timeout=1)
+last = time.time()
+while True:
+    line = port.readline().decode(errors='replace').strip()
+    if line:
+        now = time.time()
+        print(f'{now - last:6.2f} s | {line}', flush=True)
+        last = now
+EOF
+```
+
+
+**Terminal 1 · Build and Flash**
+
+```bash
+FW="$HOME/Gemmate/gemmate-stwinbox/firmware/s10_STOP2_RTC_mic_FFT_WiFi"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s10_STOP2_RTC_mic_FFT_WiFi.elf" -v -rst
+```
+
+> **NOTE:** *unplug the board USB-C for 5 s and reconnect it. In Terminal 2 you should see the line `wifi | init 00 | …`, then one line `wake … | wifi 20` every 10.0 s.*
+
+
+**Terminal 1 · Wi-Fi Monitor**
+
+```bash
+conda activate gemmate
+python "$HOME/Gemmate/gemmate-stwinbox/tools/s10_python_monitor/s10_wifi_monitor.py"
+```
+
+> **NOTE:** *one line per `wake` with the same values as Terminal 2 and the board IP; **Ctrl+C** = exit. If macOS asks, allow network access for Python.*
+
+
+**Terminal 1 · Power Test (`TEST_POWER = 1`, Optional)**
+
+```bash
+R="$HOME/Gemmate/gemmate-stwinbox"
+FW="$R/firmware/s10_STOP2_RTC_mic_FFT_WiFi"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+sed -i '' -E 's/^(#define TEST_POWER[[:space:]]+)0/\11/' "$FW/Core/Src/main.c"
+grep -n "define TEST_POWER" "$FW/Core/Src/main.c"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s10_STOP2_RTC_mic_FFT_WiFi.elf" -v -rst
+```
+
+```bash
+git -C "$R" checkout -- "$FW/Core/Src/main.c"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s10_STOP2_RTC_mic_FFT_WiFi.elf" -v -rst
+```
+
+> **NOTE:** *`test | stop 1 | sleep 1 | irq 0` lines at each cycle; power cycle after each flash.*
 
 ---
