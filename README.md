@@ -406,7 +406,7 @@ python "$R/tools/s07_python_monitor/s07_python_monitor_FFT.py"
 
 ```bash
 conda activate gemmate
-zsh "$HOME/Gemmate/gemmate-stwinbox/tools/s07_session.sh" full 50     # oppure: trial 50
+zsh "$HOME/Gemmate/gemmate-stwinbox/tools/s07_python_session/s07_session.sh" full 50     # oppure: trial 50
 ```
 
 > **NOTE:** *audio output on the **Mac speakers**. When the voice asks, unplug and reconnect the board USB-C. Results in `tools/s07_python_monitor/data/session_<data>_<ora>_<modalità>_mac/`; at the end the script restores `main.c`.*

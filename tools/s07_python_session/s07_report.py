@@ -9,7 +9,7 @@ FLOOR_START_SEC = 2.0
 SETTLE_SHOW_FRAMES = 12
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-DATA_DIR = SCRIPT_DIR / "s07_python_monitor" / "data"
+DATA_DIR = SCRIPT_DIR.parent / "s07_python_monitor" / "data"
 
 test_name = sys.argv[1] if len(sys.argv) > 1 else "T?"
 if len(sys.argv) > 2:
