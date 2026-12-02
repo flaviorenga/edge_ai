@@ -729,6 +729,6 @@ git -C "$R" checkout -- "$FW/Core/Src/main.c"
 STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s11_STOP2_RTC_mic_FFT_BLE_stream.elf" -v -rst
 ```
 
-> **NOTE:** *the first block turns on the S09 mode (`ULP 1`, one `wake … | ble 00` line every 10.0 s), the second restores `main.c` and the stream mode. Power cycle after each flash.*
+> **NOTE:** *the first block turns on the S09 mode (`ULP 1`, one `wake … | ble 00` line every 10.0 s), the second restores `main.c` and the stream mode. In this mode the S09 BLE monitor (`tools/s09_python_monitor/s09_ble_monitor.py`) reads the board with the same values as Terminal 2. Power cycle after each flash.*
 
 ---
