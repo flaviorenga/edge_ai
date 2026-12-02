@@ -10,7 +10,11 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import matplotlib.pyplot as plt
+import numpy as np
 from bleak import BleakClient, BleakScanner
+
+from s11_plot import panel_create, panel_update
 
 DEVICE_NAME = "S11"
 DATA_UUID = "5a0b0012-7c2e-4d9f-8e31-b6a4c2f90d17"
@@ -33,6 +37,7 @@ DATA_DIR = SCRIPT_DIR / "data"
 state = {
     "next_count": None, "block": bytearray(), "blocks": 0, "bytes": 0,
     "lost": 0, "total": 0, "packet_size": 0, "file": None, "last": 0.0,
+    "view": None, "view_id": 0,
 }
 
 
@@ -77,6 +82,8 @@ def on_packet(
         state["file"].write(state["block"])
         state["blocks"] += 1
         state["total"] += 1
+        state["view"] = bytes(state["block"])
+        state["view_id"] = count // PACKETS_PER_BLOCK
 
 
 async def main() -> None:
@@ -112,6 +119,9 @@ async def main() -> None:
                   flush=True)
             print(f"data | {session_dir}", flush=True)
 
+            figure, lines = panel_create()
+            plt.show(block=False)
+
             last = time.time()
             while client.is_connected:
                 await asyncio.sleep(REPORT_PERIOD_SEC)
@@ -125,6 +135,13 @@ async def main() -> None:
                 state["blocks"] = 0
                 state["bytes"] = 0
                 last = now
+
+                # NOTE: panel -> last complete block, once per report
+                if state["view"] is not None:
+                    panel_update(figure, lines,
+                                 np.frombuffer(state["view"], dtype="<u2"),
+                                 state["view_id"])
+                    plt.pause(0.05)
 
     print("link | down", flush=True)
 
