@@ -649,7 +649,7 @@ STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s10_STOP2_RTC_mic_F
 
 ### S11 · `s11_STOP2_RTC_mic_FFT_BLE_stream`
 
-One flag in `main.c`, two modes: `ULTRA_LOW_POWER = 1` is S09 (Stop 2, RTC, FFT on board, BLE advertisement); `ULTRA_LOW_POWER = 0` (default) keeps the board awake and sends raw blocks of 2048 samples at 200 kHz to the Mac over a BLE connection, as 68-byte notifications with a packet counter. The Mac monitor writes the blocks to disk and shows waveform and spectrum.
+One flag in `main.c`, two modes: `ULTRA_LOW_POWER = 1` is S09 (Stop 2, RTC, FFT on board, BLE advertisement); `ULTRA_LOW_POWER = 0` (default) keeps the board awake and sends raw blocks of 2048 samples at 200 kHz to the Mac over a BLE connection, as 68-byte notifications with a packet counter. The Mac monitor writes the blocks to disk and shows band levels above the normal sound, spectrum and spectrogram.
 
 
 **Open and Configure (First Time Only)**
@@ -698,17 +698,17 @@ conda activate gemmate
 python "$HOME/Gemmate/gemmate-stwinbox/tools/s11_python_monitor/s11_python_monitor.py"
 ```
 
-> **NOTE:** *one line per second with `packet 68 B`, about 7 kB/s, `lost 0` and `total`; a window shows waveform and spectrum of the last full block; **Ctrl+C** = exit. Data in `tools/s11_python_monitor/data/s11_<date>_<time>/` (`blocks.bin` + `meta.json`), outside GitHub.*
+> **NOTE:** *keep the room quiet for the first 10 s: the view learns the normal sound from the first 16 blocks. Then one line per second with `packet 68 B`, about 7 kB/s, `lost 0` and `total`; the window shows (a) the level of each band above the normal one, red over +10 dB, (b) the spectrum of the last 8 blocks over the normal one, (c) the spectrogram of the last 60 s; **Ctrl+C** = exit. Data in `tools/s11_python_monitor/data/s11_<date>_<time>/` (`blocks.bin` + `meta.json`), outside GitHub.*
 
 
-**Terminal 1 · Panel from a Session File**
+**Terminal 1 · View of a Session File**
 
 ```bash
 conda activate gemmate
-python "$HOME/Gemmate/gemmate-stwinbox/tools/s11_python_monitor/s11_plot.py"
+python "$HOME/Gemmate/gemmate-stwinbox/tools/s11_python_monitor/s11_view.py" "" 0
 ```
 
-> **NOTE:** *last block of the last session; to pick one: `s11_plot.py <session folder> <block index>`. It prints the `time low mid ultra` RMS in ADC codes (same scale as the S09 `wake` line) and writes `panel_<block>.pdf` and `.png` into the session folder.*
+> **NOTE:** *`""` = last session, or a session folder; the second value is the speed: `1` real time, `4` four times faster, `0` all blocks at once. It prints each alarm change and the share of blocks in alarm per band, and writes `view_<block>.pdf` and `.png` into the session folder. For one block with its waveform: `s11_plot.py <session folder> <block index>`.*
 
 
 **Terminal 1 · Ultra-Low-Power Mode (`ULTRA_LOW_POWER = 1`, Optional)**

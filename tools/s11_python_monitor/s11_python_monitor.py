@@ -14,7 +14,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from bleak import BleakClient, BleakScanner
 
-from s11_plot import panel_create, panel_update
+from s11_view import view_create, view_update
 
 DEVICE_NAME = "S11"
 DATA_UUID = "5a0b0012-7c2e-4d9f-8e31-b6a4c2f90d17"
@@ -29,6 +29,7 @@ RECORD_FORMAT = "<Id"
 
 SCAN_TIMEOUT_SEC = 30.0
 REPORT_PERIOD_SEC = 1.0
+VIEW_PERIOD_SEC = 0.2
 STALL_SEC = 0.5
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -119,12 +120,23 @@ async def main() -> None:
                   flush=True)
             print(f"data | {session_dir}", flush=True)
 
-            figure, lines = panel_create()
+            figure, view = view_create()
             plt.show(block=False)
+            shown_id = None
 
             last = time.time()
             while client.is_connected:
-                await asyncio.sleep(REPORT_PERIOD_SEC)
+
+                # NOTE: view -> each new full block, checked every 0.2 s
+                for _ in range(int(REPORT_PERIOD_SEC / VIEW_PERIOD_SEC)):
+                    await asyncio.sleep(VIEW_PERIOD_SEC)
+                    if (state["view"] is not None
+                            and state["view_id"] != shown_id):
+                        shown_id = state["view_id"]
+                        view_update(view,
+                                    np.frombuffer(state["view"], dtype="<u2"),
+                                    time.time())
+                        plt.pause(0.01)
                 now = time.time()
                 span = now - last
                 print(f"{span:5.2f} s | packet {state['packet_size']} B"
@@ -135,13 +147,6 @@ async def main() -> None:
                 state["blocks"] = 0
                 state["bytes"] = 0
                 last = now
-
-                # NOTE: panel -> last complete block, once per report
-                if state["view"] is not None:
-                    panel_update(figure, lines,
-                                 np.frombuffer(state["view"], dtype="<u2"),
-                                 state["view_id"])
-                    plt.pause(0.05)
 
     print("link | down", flush=True)
 
