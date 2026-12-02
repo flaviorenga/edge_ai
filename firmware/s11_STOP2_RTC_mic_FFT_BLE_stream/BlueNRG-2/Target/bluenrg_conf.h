@@ -40,7 +40,7 @@ extern "C" {
 /*---------- Number of Bytes reserved for HCI Max Payload -----------*/
 #define HCI_MAX_PAYLOAD_SIZE      128
 /*---------- Number of incoming packets added to the list of packets to read -----------*/
-#define HCI_READ_PACKET_NUM_MAX      10
+#define HCI_READ_PACKET_NUM_MAX      64
 /*---------- Scan Interval: time interval from when the Controller started its last scan until it begins the subsequent scan (for a number N, Time = N x 0.625 msec) -----------*/
 #define SCAN_P      16384
 /*---------- Scan Window: amount of time for the duration of the LE scan (for a number N, Time = N x 0.625 msec) -----------*/

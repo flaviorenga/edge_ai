@@ -25,13 +25,14 @@ RECORD_FORMAT = "<Id"
 
 SCAN_TIMEOUT_SEC = 30.0
 REPORT_PERIOD_SEC = 1.0
+STALL_SEC = 0.5
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 DATA_DIR = SCRIPT_DIR / "data"
 
 state = {
     "next_count": None, "block": bytearray(), "blocks": 0, "bytes": 0,
-    "lost": 0, "total": 0, "packet_size": 0, "file": None,
+    "lost": 0, "total": 0, "packet_size": 0, "file": None, "last": 0.0,
 }
 
 
@@ -43,13 +44,26 @@ def on_packet(
     # NOTE: packet = uint32 counter + PACKET_SAMPLES uint16 codes
 
     count = struct.unpack_from("<I", data)[0]
+    now = time.time()
+
+    if state["next_count"] is not None and count < state["next_count"]:
+        print(f"dup   | packet {count}", flush=True)
+        return
+
     state["packet_size"] = len(data)
     state["bytes"] += len(data)
 
+    if state["next_count"] is not None and now - state["last"] > STALL_SEC:
+        print(f"stall | packet {count}"
+              f" | gap {now - state['last']:.2f} s", flush=True)
+
     if state["next_count"] is not None and count != state["next_count"]:
+        print(f"lost  | packet {state['next_count']}"
+              f" | gap {now - state['last']:.2f} s", flush=True)
         state["lost"] += count - state["next_count"]
         state["block"].clear()
     state["next_count"] = count + 1
+    state["last"] = now
 
     if count % PACKETS_PER_BLOCK == 0:
         state["block"].clear()

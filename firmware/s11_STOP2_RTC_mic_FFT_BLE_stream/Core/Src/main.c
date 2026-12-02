@@ -490,15 +490,28 @@ int main(void)
       {
         memcpy(&packet[0], &packet_count, 4);
         memcpy(&packet[4], (uint16_t *)&dma_buffer[n], PACKET_SAMPLES * 2);
-        while (aci_gatt_update_char_value(service_handle, data_handle, 0,
-                                          PACKET_SIZE, packet)
-               == BLE_STATUS_INSUFFICIENT_RESOURCES)
+        while (((ble_status = aci_gatt_update_char_value(service_handle,
+                                                         data_handle, 0,
+                                                         PACKET_SIZE,
+                                                         packet))
+                == BLE_STATUS_INSUFFICIENT_RESOURCES)
+               || (ble_status == BLE_STATUS_TIMEOUT))
         {
           hci_user_evt_proc();
         }
+#if TEST_POWER
+        if (ble_status != BLE_STATUS_SUCCESS)
+        {
+          snprintf(uart_text, sizeof(uart_text),
+                   "test | packet %lu | ble %02X\r\n",
+                   packet_count, ble_status);
+          HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                            strlen(uart_text), HAL_MAX_DELAY);
+        }
+#endif
+        hci_user_evt_proc();
         packet_count++;
       }
-      hci_user_evt_proc();
     }
 
   }
