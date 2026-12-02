@@ -11,7 +11,7 @@
 
 ---
 
-# STWIN.box Acoustic Node · S00–S10
+# STWIN.box Acoustic Node · S00–S11
 
 
 | System | Board | Probe | ST Tools | Python |
@@ -32,9 +32,10 @@
 | S08 | Stop 2 and RTC wakeup every 10 s, one FFT per cycle | UART 921600 |
 | S09 | S08 + Bluetooth: result to the Mac by BLE advertisement | UART 921600 + BLE |
 | S10 | S08 + Wi-Fi: result to the Mac by UDP | UART 921600 + Wi-Fi |
+| S11 | S09 + raw stream: 2048-sample blocks to the Mac over a BLE connection; one flag picks the S09 mode | UART 921600 + BLE + graphic monitor |
 
 
-> **NOTE:** *Section 0 runs only once per Mac. Each section S00–S10 stands alone: **Terminal 1** builds and flashes, **Terminal 2** opens the monitor.*
+> **NOTE:** *Section 0 runs only once per Mac. Each section S00–S11 stands alone: **Terminal 1** builds and flashes, **Terminal 2** opens the monitor.*
 
 
 ### 0. Mac Setup (Only Once)
@@ -119,7 +120,7 @@ ls "$HOME/STM32Cube/Repository/Packs/STMicroelectronics/X-CUBE-BLE2"
 ```
 
 
-#### 0.6 Bluetooth (S09)
+#### 0.6 Bluetooth (S09, S11)
 
 
 > **NOTE:** *System Settings → **Privacy & Security → Bluetooth** → turn on **Terminal**.*
@@ -644,5 +645,90 @@ STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s10_STOP2_RTC_mic_F
 ```
 
 > **NOTE:** *`test | stop 1 | sleep 1 | irq 0` lines at each cycle; power cycle after each flash.*
+
+
+### S11 · `s11_STOP2_RTC_mic_FFT_BLE_stream`
+
+One flag in `main.c`, two modes: `ULTRA_LOW_POWER = 1` is S09 (Stop 2, RTC, FFT on board, BLE advertisement); `ULTRA_LOW_POWER = 0` (default) keeps the board awake and sends raw blocks of 2048 samples at 200 kHz to the Mac over a BLE connection, as 68-byte notifications with a packet counter. The Mac monitor writes the blocks to disk and shows waveform and spectrum.
+
+
+**Open and Configure (First Time Only)**
+
+```bash
+code --profile "STM32" "$HOME/Gemmate/gemmate-stwinbox/firmware/s11_STOP2_RTC_mic_FFT_BLE_stream"
+```
+
+> **NOTE:** *in VS Code: **Yes, I trust the authors** → **Debug** preset → **⇧⌘P → CMake: Configure**.*
+
+
+**Terminal 2 · Monitor with Times (Before the Flash)**
+
+```bash
+conda activate gemmate
+python - "$(ls /dev/cu.usbmodem* | head -1)" <<'EOF'
+import sys, time, serial
+port = serial.Serial(sys.argv[1], 921600, timeout=1)
+last = time.time()
+while True:
+    line = port.readline().decode(errors='replace').strip()
+    if line:
+        now = time.time()
+        print(f'{now - last:6.2f} s | {line}', flush=True)
+        last = now
+EOF
+```
+
+
+**Terminal 1 · Build and Flash**
+
+```bash
+FW="$HOME/Gemmate/gemmate-stwinbox/firmware/s11_STOP2_RTC_mic_FFT_BLE_stream"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s11_STOP2_RTC_mic_FFT_BLE_stream.elf" -v -rst
+```
+
+> **NOTE:** *unplug the board USB-C for 5 s and reconnect it. In Terminal 2 you should see the lines `S11 | … | ULP 0` and `ble | init 00 | …`, then nothing else: the data goes only over BLE.*
+
+
+**Terminal 1 · Stream Monitor**
+
+```bash
+conda activate gemmate
+python "$HOME/Gemmate/gemmate-stwinbox/tools/s11_python_monitor/s11_python_monitor.py"
+```
+
+> **NOTE:** *one line per second with `packet 68 B`, about 7 kB/s, `lost 0` and `total`; a window shows waveform and spectrum of the last full block; **Ctrl+C** = exit. Data in `tools/s11_python_monitor/data/s11_<date>_<time>/` (`blocks.bin` + `meta.json`), outside GitHub.*
+
+
+**Terminal 1 · Panel from a Session File**
+
+```bash
+conda activate gemmate
+python "$HOME/Gemmate/gemmate-stwinbox/tools/s11_python_monitor/s11_plot.py"
+```
+
+> **NOTE:** *last block of the last session; to pick one: `s11_plot.py <session folder> <block index>`. It prints the `time low mid ultra` RMS in ADC codes (same scale as the S09 `wake` line) and writes `panel_<block>.pdf` and `.png` into the session folder.*
+
+
+**Terminal 1 · Ultra-Low-Power Mode (`ULTRA_LOW_POWER = 1`, Optional)**
+
+```bash
+R="$HOME/Gemmate/gemmate-stwinbox"
+FW="$R/firmware/s11_STOP2_RTC_mic_FFT_BLE_stream"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+sed -i '' -E 's/^(#define ULTRA_LOW_POWER[[:space:]]+)0/\11/' "$FW/Core/Src/main.c"
+grep -n "define ULTRA_LOW_POWER" "$FW/Core/Src/main.c"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s11_STOP2_RTC_mic_FFT_BLE_stream.elf" -v -rst
+```
+
+```bash
+git -C "$R" checkout -- "$FW/Core/Src/main.c"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s11_STOP2_RTC_mic_FFT_BLE_stream.elf" -v -rst
+```
+
+> **NOTE:** *the first block turns on the S09 mode (`ULP 1`, one `wake … | ble 00` line every 10.0 s), the second restores `main.c` and the stream mode. Power cycle after each flash.*
 
 ---
