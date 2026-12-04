@@ -31,3 +31,4 @@ data/**
 tools/**/data/
 
 firmware/s10_STOP2_RTC_mic_FFT_WiFi/WiFi/wifi_config.h
+models/data/
