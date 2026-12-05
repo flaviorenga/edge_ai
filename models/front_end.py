@@ -10,6 +10,7 @@ from scipy import signal
 
 FS_HZ = 200000          # [Hz] ADC rate, as in S06-S11
 BLOCK_SIZE = 2048       # DMA block (10.24 ms)
+ADC_MID_CODE = 8192.0   # mid scale of the 14 bit ADC
 
 FIR_TAPS = 86           # Kaiser formula says 82 -> only -58.9 dB
 FIR_ATTEN_DB = 60.0     # [dB] Kaiser target
@@ -50,11 +51,11 @@ def fir_decimate(
     taps: np.ndarray
 ) -> np.ndarray:
 
-    # NOTE: same as arm_fir_decimate_f32 -> zero start state, keep the
-    #       output at input index DECIM - 1, 2 DECIM - 1, ...
-    #       (CMSIS wants the taps in reverse order: symmetric taps, same)
-    low = signal.lfilter(taps, 1.0, codes.astype(np.float64))
-    return low[DECIM - 1::DECIM]
+    # NOTE: same as arm_fir_decimate_f32 -> codes minus mid scale, zero
+    #       start state, keep the output at input index 0, DECIM, ...
+    #       (index check against the cmsisdsp Python package)
+    low = signal.lfilter(taps, 1.0, codes.astype(np.float64) - ADC_MID_CODE)
+    return low[::DECIM]
 
 
 # ------------------------------
@@ -129,12 +130,19 @@ def c_array(
     shape: str
 ) -> list:
 
-    # NOTE: float32 with 9 digits -> the C float reads back the same bits
-    lines = [f"static const float {name}{shape} = {{"]
-    flat = values.astype(np.float32).ravel()
-    for i in range(0, flat.size, 4):
-        row = ", ".join(f"{v:.9e}f" for v in flat[i:i + 4])
-        lines.append(f"    {row},")
+    # NOTE: float32 with 9 digits -> the C float reads back the same bits,
+    #       unused attribute -> no warning for a table a firmware skips,
+    #       one brace pair per row of a 2D table (no -Wmissing-braces)
+    lines = [f"static const float {name}{shape}"
+             f" __attribute__((unused)) = {{"]
+    for row in np.atleast_2d(values.astype(np.float32)):
+        if values.ndim == 2:
+            lines.append("    {")
+        for i in range(0, row.size, 4):
+            text = ", ".join(f"{v:.9e}f" for v in row[i:i + 4])
+            lines.append(f"    {text},")
+        if values.ndim == 2:
+            lines.append("    },")
     lines.append("};")
     lines.append("")
     return lines
@@ -154,6 +162,7 @@ def header_write(
         "",
         f"#define FE_FS_HZ          {FS_HZ}",
         f"#define FE_DECIM          {DECIM}",
+        f"#define FE_ADC_MID_CODE   {ADC_MID_CODE:.1f}f",
         f"#define FE_HOP            {HOP}",
         f"#define FE_FRAME          {FRAME}",
         f"#define FE_FIR_TAPS       {FIR_TAPS}",
@@ -179,7 +188,8 @@ def header_check(
     text = HEADER_PATH.read_text()
     values = []
     for name in ("fe_fir_taps", "fe_hann", "fe_mel"):
-        body = text.split(name, 1)[1].split("{", 1)[1].split("}", 1)[0]
+        body = text.split(name, 1)[1].split("= {", 1)[1].split("};", 1)[0]
+        body = body.replace("{", "").replace("}", "")
         values.append(np.array([float(v.strip().rstrip("f"))
                                 for v in body.split(",") if v.strip()],
                                dtype=np.float32))
