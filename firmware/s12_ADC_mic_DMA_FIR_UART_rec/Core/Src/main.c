@@ -46,6 +46,13 @@ typedef struct
   int16_t  samples[FE_HOP];
 } rec_packet_t;
 
+typedef struct
+{
+  uint32_t sync;
+  uint32_t block;
+  float    mel[FE_MEL_BANDS];
+} mel_packet_t;
+
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
@@ -58,6 +65,10 @@ typedef struct
 #define SAMPLE_LIMIT          32767.0f
 #define SYNC_WORD             0xC0DEFACEU
 #define FIR_STATE_SIZE        (FE_FIR_TAPS + BLOCK_SIZE - 1)
+
+#define FRONT_END_TEST        0
+#define TEST_EVERY_BLOCKS     97
+#define MEL_SYNC_WORD         0xC0DEF00DU
 
 #if (FE_HOP * FE_DECIM) != BLOCK_SIZE
 #error "front_end.h does not match BLOCK_SIZE"
@@ -81,6 +92,16 @@ float                         fir_output[FE_HOP];
 float                         fir_state[FIR_STATE_SIZE];
 arm_fir_decimate_instance_f32 fir_instance;
 rec_packet_t                  packet;
+
+#if FRONT_END_TEST
+int16_t                       hop_last[FE_HOP];
+float                         frame_input[FE_FRAME];
+float                         fourier_output[FE_FRAME];
+float                         bin_power[FE_MEL_BINS];
+arm_rfft_fast_instance_f32    fourier_instance;
+arm_matrix_instance_f32       mel_matrix;
+mel_packet_t                  mel_packet;
+#endif
 
 DMA_HandleTypeDef             dma_channel;
 DMA_QListTypeDef              dma_queue;
@@ -115,6 +136,10 @@ int main(void)
   uint8_t  fir_status;
 
   uint16_t n;
+#if FRONT_END_TEST
+  uint16_t m;
+  float    frame_mean;
+#endif
 
   uint32_t blocks_snapshot;
   uint32_t blocks_done          = 0;
@@ -201,6 +226,13 @@ int main(void)
                                                   fir_state, BLOCK_SIZE);
   packet.sync = SYNC_WORD;
 
+#if FRONT_END_TEST
+  arm_rfft_fast_init_f32(&fourier_instance, FE_FRAME);
+  arm_mat_init_f32(&mel_matrix, FE_MEL_BANDS, FE_MEL_BINS,
+                   (float32_t *)fe_mel);
+  mel_packet.sync = MEL_SYNC_WORD;
+#endif
+
   ICACHE->CR |= ICACHE_CR_EN;
 
 #if defined(DCB)
@@ -216,9 +248,9 @@ int main(void)
 
   snprintf(uart_text, sizeof(uart_text),
            "\r\nS12 | FS %d Hz | DECIM %d | TAPS %d | PACKET %u B"
-           " | CLOCK %lu Hz | FIR INIT %d\r\n",
+           " | CLOCK %lu Hz | FIR INIT %d | TEST %d\r\n",
            FE_FS_HZ, FE_DECIM, FE_FIR_TAPS, (unsigned int)sizeof(packet),
-           SystemCoreClock, fir_status);
+           SystemCoreClock, fir_status, FRONT_END_TEST);
   HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                     strlen(uart_text), HAL_MAX_DELAY);
 
@@ -274,6 +306,49 @@ int main(void)
       packet.clips  = clip_count;
       HAL_UART_Transmit(&huart2, (uint8_t *)&packet, sizeof(packet),
                         HAL_MAX_DELAY);
+
+#if FRONT_END_TEST
+      if ((blocks_snapshot % TEST_EVERY_BLOCKS) == 0)
+      {
+        for (n = 0; n < FE_HOP; n++)
+        {
+          frame_input[n]          = (float)hop_last[n] / SAMPLE_SCALE;
+          frame_input[FE_HOP + n] = (float)packet.samples[n] / SAMPLE_SCALE;
+        }
+
+        frame_mean = 0.0f;
+        for (n = 0; n < FE_FRAME; n++)
+        {
+          frame_mean += frame_input[n];
+        }
+        frame_mean /= FE_FRAME;
+        for (n = 0; n < FE_FRAME; n++)
+        {
+          frame_input[n] = (frame_input[n] - frame_mean) * fe_hann[n];
+        }
+
+        arm_rfft_fast_f32(&fourier_instance, frame_input, fourier_output, 0);
+
+        bin_power[0]            = fourier_output[0] * fourier_output[0];
+        bin_power[FE_FRAME / 2] = fourier_output[1] * fourier_output[1];
+        for (n = 1; n < FE_FRAME / 2; n++)
+        {
+          bin_power[n] = fourier_output[2 * n] * fourier_output[2 * n]
+                       + fourier_output[2 * n + 1] * fourier_output[2 * n + 1];
+        }
+
+        arm_mat_vec_mult_f32(&mel_matrix, bin_power, mel_packet.mel);
+        for (m = 0; m < FE_MEL_BANDS; m++)
+        {
+          mel_packet.mel[m] = logf(mel_packet.mel[m] + FE_LOG_FLOOR);
+        }
+
+        mel_packet.block = blocks_snapshot;
+        HAL_UART_Transmit(&huart2, (uint8_t *)&mel_packet,
+                          sizeof(mel_packet), HAL_MAX_DELAY);
+      }
+      memcpy(hop_last, packet.samples, sizeof(hop_last));
+#endif
 
       cycle_last = DWT->CYCCNT - cycle_start;
     }

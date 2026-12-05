@@ -47,11 +47,25 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
     Middlewares/Third_Party/CMSIS-DSP/Source/FilteringFunctions/arm_fir_decimate_f32.c
     Middlewares/Third_Party/CMSIS-DSP/Source/FilteringFunctions/arm_fir_decimate_init_f32.c
+    Middlewares/Third_Party/CMSIS-DSP/Source/TransformFunctions/arm_rfft_fast_f32.c
+    Middlewares/Third_Party/CMSIS-DSP/Source/TransformFunctions/arm_cfft_f32.c
+    Middlewares/Third_Party/CMSIS-DSP/Source/TransformFunctions/arm_cfft_radix8_f32.c
+    Middlewares/Third_Party/CMSIS-DSP/Source/MatrixFunctions/arm_mat_vec_mult_f32.c
+    Middlewares/Third_Party/CMSIS-DSP/Source/TransformFunctions/arm_rfft_fast_init_f32.c
+    Middlewares/Third_Party/CMSIS-DSP/Source/TransformFunctions/arm_cfft_init_f32.c
+    Middlewares/Third_Party/CMSIS-DSP/Source/TransformFunctions/arm_bitreversal2.c
+    Middlewares/Third_Party/CMSIS-DSP/Source/CommonTables/arm_common_tables.c
+    Middlewares/Third_Party/CMSIS-DSP/Source/CommonTables/arm_const_structs.c
+    Middlewares/Third_Party/CMSIS-DSP/Source/MatrixFunctions/arm_mat_init_f32.c
 )
 
-# Optimize the hot DSP source only, the rest stays Debug -O0
+# Optimize the hot DSP sources only, the rest stays Debug -O0
 set_source_files_properties(
     Middlewares/Third_Party/CMSIS-DSP/Source/FilteringFunctions/arm_fir_decimate_f32.c
+    Middlewares/Third_Party/CMSIS-DSP/Source/TransformFunctions/arm_rfft_fast_f32.c
+    Middlewares/Third_Party/CMSIS-DSP/Source/TransformFunctions/arm_cfft_f32.c
+    Middlewares/Third_Party/CMSIS-DSP/Source/TransformFunctions/arm_cfft_radix8_f32.c
+    Middlewares/Third_Party/CMSIS-DSP/Source/MatrixFunctions/arm_mat_vec_mult_f32.c
     PROPERTIES COMPILE_OPTIONS "-O3"
 )
 
