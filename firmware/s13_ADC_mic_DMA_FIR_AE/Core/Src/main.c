@@ -56,6 +56,7 @@
 #define BLOCK_CYCLES          1310720U    /* 10.24 ms at 128 MHz */
 #define REPORT_FRAMES         98          /* one text line ~ 1 s */
 #define AE_WINDOW_SIZE        (AE_CONTEXT * AE_BANDS)
+#define STAGE_COUNT           6           /* conv fir frame fft mel push */
 
 #if (FE_HOP * FE_DECIM) != BLOCK_SIZE
 #error "front_end.h does not match BLOCK_SIZE"
@@ -114,6 +115,9 @@ uint32_t                      ae_frames  = 0;
 uint32_t                      ae_status  = 0;
 uint32_t                      ae_cycles  = 0;
 
+uint32_t                      stage_mark = 0;
+uint32_t                      stage_max[STAGE_COUNT];
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -121,10 +125,23 @@ void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
 
 float ae_window_push(const float *mel);
+void  stage_end(uint32_t stage);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+/* cycles since the last mark -> keep the largest value of this stage */
+void stage_end(uint32_t stage)
+{
+  uint32_t now = DWT->CYCCNT;
+
+  if ((now - stage_mark) > stage_max[stage])
+  {
+    stage_max[stage] = now - stage_mark;
+  }
+  stage_mark = now;
+}
 
 /* one raw log-Mel frame in -> scale it, put it at the end of the
    window, run the network -> mean square error (-1: window not full) */
@@ -378,6 +395,7 @@ int main(void)
     if (blocks_ready != blocks_done)
     {
       cycle_start     = DWT->CYCCNT;
+      stage_mark      = cycle_start;
       blocks_snapshot = blocks_ready;
       if ((blocks_snapshot - blocks_done) > 1)
       {
@@ -397,6 +415,7 @@ int main(void)
           clip_count++;
         }
       }
+      stage_end(0);
 
       arm_fir_decimate_f32(&fir_instance, fir_input, fir_output, BLOCK_SIZE);
 
@@ -415,6 +434,7 @@ int main(void)
         hop_now[n] = (int16_t)lrintf(sample);
       }
       hop_count++;
+      stage_end(1);
 
       /* frame = last hop + this hop -> log-Mel -> network */
       if (hop_count >= 2)
@@ -435,8 +455,10 @@ int main(void)
         {
           frame_input[n] = (frame_input[n] - frame_mean) * fe_hann[n];
         }
+        stage_end(2);
 
         arm_rfft_fast_f32(&fourier_instance, frame_input, fourier_output, 0);
+        stage_end(3);
 
         bin_power[0]            = fourier_output[0] * fourier_output[0];
         bin_power[FE_FRAME / 2] = fourier_output[1] * fourier_output[1];
@@ -451,8 +473,10 @@ int main(void)
         {
           mel_frame[n] = logf(mel_frame[n] + FE_LOG_FLOOR);
         }
+        stage_end(4);
 
         score = ae_window_push(mel_frame);
+        stage_end(5);
         if (score >= 0.0f)
         {
           score_sum += score;
@@ -491,6 +515,15 @@ int main(void)
         HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                           strlen(uart_text), HAL_MAX_DELAY);
 
+        snprintf(uart_text, sizeof(uart_text),
+                 "CYC   | %4lu | conv %lu | fir %lu | frame %lu | fft %lu"
+                 " | mel %lu | push %lu\r\n",
+                 report_count, stage_max[0], stage_max[1], stage_max[2],
+                 stage_max[3], stage_max[4], stage_max[5]);
+        HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                          strlen(uart_text), HAL_MAX_DELAY);
+
+        memset(stage_max, 0, sizeof(stage_max));
         report_frames = 0;
         score_sum     = 0.0f;
         score_max     = 0.0f;
