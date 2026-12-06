@@ -40,6 +40,14 @@
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 
+typedef struct
+{
+  uint32_t sync;
+  uint32_t index;
+  uint32_t cycles;
+  uint32_t status;
+  float    output[STAI_AE_FAN_OUT_1_SIZE];
+} val_packet_t;
 
 /* USER CODE END PTD */
 
@@ -57,6 +65,9 @@
 #define REPORT_FRAMES         98          /* one text line ~ 1 s */
 #define AE_WINDOW_SIZE        (AE_CONTEXT * AE_BANDS)
 #define STAGE_COUNT           6           /* conv fir frame fft mel push */
+
+#define AE_VAL                0           /* 1: windows from the Mac */
+#define VAL_SYNC_WORD         0xC0DE5A1DU
 
 #if (FE_HOP * FE_DECIM) != BLOCK_SIZE
 #error "front_end.h does not match BLOCK_SIZE"
@@ -117,6 +128,8 @@ uint32_t                      ae_cycles  = 0;
 
 uint32_t                      stage_mark = 0;
 uint32_t                      stage_max[STAGE_COUNT];
+
+val_packet_t                  val_packet;
 
 /* USER CODE END PV */
 
@@ -373,6 +386,34 @@ int main(void)
            (double)AE_TEST_CLIP_SCORE, ae_cycles);
   HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                     strlen(uart_text), HAL_MAX_DELAY);
+
+#if AE_VAL
+  /* validation: window in (1280 B) -> run -> packet out (1296 B) */
+  val_packet.sync  = VAL_SYNC_WORD;
+  val_packet.index = 0;
+  snprintf(uart_text, sizeof(uart_text),
+           "VAL   | ready | in %u B | out %u B\r\n",
+           (unsigned int)STAI_AE_FAN_IN_1_SIZE_BYTES,
+           (unsigned int)sizeof(val_packet));
+  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                    strlen(uart_text), HAL_MAX_DELAY);
+
+  while (1)
+  {
+    if (HAL_UART_Receive(&huart2, ae_inputs[0],
+                         STAI_AE_FAN_IN_1_SIZE_BYTES,
+                         HAL_MAX_DELAY) == HAL_OK)
+    {
+      cycle_start        = DWT->CYCCNT;
+      val_packet.status  = stai_ae_fan_run(ae_context, STAI_MODE_SYNC);
+      val_packet.cycles  = DWT->CYCCNT - cycle_start;
+      memcpy(val_packet.output, ae_outputs[0], sizeof(val_packet.output));
+      HAL_UART_Transmit(&huart2, (uint8_t *)&val_packet,
+                        sizeof(val_packet), HAL_MAX_DELAY);
+      val_packet.index++;
+    }
+  }
+#endif
 
   /* live: empty window, then ADC + DMA + timer */
   ae_frames = 0;
