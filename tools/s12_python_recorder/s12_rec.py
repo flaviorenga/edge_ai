@@ -27,6 +27,7 @@ CYCLE_BUDGET = 128000000 * 2048 // 200000
 
 REPORT_PERIOD_SEC = 1.0
 READ_TIMEOUT_SEC = 0.1
+FLUSH_SEC = 0.5           # [s] read and drop after the port opens
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 DATA_DIR = SCRIPT_DIR.parents[1] / "models" / "data" / "s12"
@@ -121,6 +122,13 @@ def main() -> None:
 
     port = serial.Serial(port_name, BAUD, timeout=READ_TIMEOUT_SEC)
     port.reset_input_buffer()
+    # NOTE: the STLINK keeps the last packet of the previous session
+    #       and sends it first -> read and drop the first FLUSH_SEC
+    drop_bytes = 0
+    flush_end = time.time() + FLUSH_SEC
+    while time.time() < flush_end:
+        drop_bytes += len(port.read(8192))
+    print(f"flush | {FLUSH_SEC} s | {drop_bytes} B dropped", flush=True)
     print(f"port | {port_name} | {BAUD} Bd | Ctrl+C = exit", flush=True)
     print(f"data | {session_dir}", flush=True)
 
