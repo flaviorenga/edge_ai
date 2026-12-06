@@ -32,6 +32,7 @@
 #include "arm_math.h"
 #include "front_end.h"
 #include "ae_fan.h"
+#include "ae_norm.h"
 #include "ae_test_vector.h"
 
 /* USER CODE END Includes */
@@ -39,21 +40,6 @@
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 
-typedef struct
-{
-  uint32_t sync;
-  uint32_t block;
-  uint32_t cycles;
-  uint32_t clips;
-  int16_t  samples[FE_HOP];
-} rec_packet_t;
-
-typedef struct
-{
-  uint32_t sync;
-  uint32_t block;
-  float    mel[FE_MEL_BANDS];
-} mel_packet_t;
 
 /* USER CODE END PTD */
 
@@ -65,18 +51,20 @@ typedef struct
 #define ADC_MAX_SCALE         16383
 #define SAMPLE_SCALE          4.0f
 #define SAMPLE_LIMIT          32767.0f
-#define SYNC_WORD             0xC0DEFACEU
 #define FIR_STATE_SIZE        (FE_FIR_TAPS + BLOCK_SIZE - 1)
 
-#define FRONT_END_TEST        0
-#define TEST_EVERY_BLOCKS     97
-#define MEL_SYNC_WORD         0xC0DEF00DU
-
-#define AE_TEST               1
-#define AE_TEST_EVERY_MS      1000
+#define BLOCK_CYCLES          1310720U    /* 10.24 ms at 128 MHz */
+#define REPORT_FRAMES         98          /* one text line ~ 1 s */
+#define AE_WINDOW_SIZE        (AE_CONTEXT * AE_BANDS)
 
 #if (FE_HOP * FE_DECIM) != BLOCK_SIZE
 #error "front_end.h does not match BLOCK_SIZE"
+#endif
+#if (AE_BANDS != FE_MEL_BANDS) || (AE_TEST_BANDS != FE_MEL_BANDS)
+#error "ae_norm.h / ae_test_vector.h do not match front_end.h"
+#endif
+#if AE_WINDOW_SIZE != STAI_AE_FAN_IN_1_SIZE
+#error "ae_norm.h does not match the network input"
 #endif
 
 /* USER CODE END PD */
@@ -96,17 +84,15 @@ float                         fir_input[BLOCK_SIZE];
 float                         fir_output[FE_HOP];
 float                         fir_state[FIR_STATE_SIZE];
 arm_fir_decimate_instance_f32 fir_instance;
-rec_packet_t                  packet;
 
-#if FRONT_END_TEST
 int16_t                       hop_last[FE_HOP];
+int16_t                       hop_now[FE_HOP];
 float                         frame_input[FE_FRAME];
 float                         fourier_output[FE_FRAME];
 float                         bin_power[FE_MEL_BINS];
+float                         mel_frame[FE_MEL_BANDS];
 arm_rfft_fast_instance_f32    fourier_instance;
 arm_matrix_instance_f32       mel_matrix;
-mel_packet_t                  mel_packet;
-#endif
 
 DMA_HandleTypeDef             dma_channel;
 DMA_QListTypeDef              dma_queue;
@@ -123,17 +109,60 @@ stai_ptr                      ae_buffers[STAI_AE_FAN_ACTIVATIONS_NUM];
 stai_ptr                      ae_inputs[STAI_AE_FAN_IN_NUM];
 stai_ptr                      ae_outputs[STAI_AE_FAN_OUT_NUM];
 
+float                         ae_window[AE_WINDOW_SIZE];
+uint32_t                      ae_frames  = 0;
+uint32_t                      ae_status  = 0;
+uint32_t                      ae_cycles  = 0;
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
 
+float ae_window_push(const float *mel);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
+/* one raw log-Mel frame in -> scale it, put it at the end of the
+   window, run the network -> mean square error (-1: window not full) */
+float ae_window_push(const float *mel)
+{
+  uint16_t n;
+  uint32_t cycle_start;
+  float   *ae_output;
+  float    error;
+  float    error_sum = 0.0f;
+
+  memmove(ae_window, &ae_window[AE_BANDS],
+          (AE_WINDOW_SIZE - AE_BANDS) * sizeof(float));
+  for (n = 0; n < AE_BANDS; n++)
+  {
+    ae_window[AE_WINDOW_SIZE - AE_BANDS + n] =
+      (mel[n] - ae_band_mean[n]) / ae_band_std[n];
+  }
+
+  ae_frames++;
+  if (ae_frames < AE_CONTEXT)
+  {
+    return -1.0f;
+  }
+
+  memcpy(ae_inputs[0], ae_window, sizeof(ae_window));
+  cycle_start = DWT->CYCCNT;
+  ae_status   = stai_ae_fan_run(ae_context, STAI_MODE_SYNC);
+  ae_cycles   = DWT->CYCCNT - cycle_start;
+
+  ae_output = (float *)ae_outputs[0];
+  for (n = 0; n < AE_WINDOW_SIZE; n++)
+  {
+    error      = ae_output[n] - ae_window[n];
+    error_sum += error * error;
+  }
+  return error_sum / AE_WINDOW_SIZE;
+}
 /* USER CODE END 0 */
 
 /**
@@ -149,37 +178,38 @@ int main(void)
   uint8_t  fir_status;
 
   uint16_t n;
-#if FRONT_END_TEST
-  uint16_t m;
-  float    frame_mean;
-#endif
 
   uint32_t blocks_snapshot;
   uint32_t blocks_done          = 0;
+  uint32_t blocks_lost          = 0;
   uint32_t half_start;
   uint32_t raw_code;
-  uint32_t clip_count;
+  uint32_t clip_count           = 0;
+  uint32_t hop_count            = 0;
 
   uint32_t cycle_start;
-  uint32_t cycle_last           = 0;
+  uint32_t cycle_last;
+  uint32_t cycle_max            = 0;
+  uint32_t ae_cycles_max        = 0;
+
+  uint32_t report_frames        = 0;
+  uint32_t report_count         = 0;
+  uint32_t test_windows         = 0;
+  uint32_t ae_codes[5];
+  stai_size ae_count;
 
   float    sample;
+  float    frame_mean;
+  float    score;
+  float    score_sum            = 0.0f;
+  float    score_max            = 0.0f;
+  float    diff;
+  float    diff_max             = 0.0f;
+  float    error;
+  float    error_sum            = 0.0f;
+  float   *ae_output;
 
   char     uart_text[160];
-
-#if AE_TEST
-  uint32_t ae_codes[5];
-  uint32_t ae_status;
-  uint32_t ae_cycles;
-  uint32_t ae_runs              = 0;
-  stai_size ae_in_count         = 0;
-  stai_size ae_out_count        = 0;
-  float   *ae_output;
-  float    diff;
-  float    diff_max;
-  float    error;
-  float    error_sum;
-#endif
 
   /* USER CODE END 1 */
 
@@ -251,14 +281,9 @@ int main(void)
   fir_status = (uint8_t)arm_fir_decimate_init_f32(&fir_instance, FE_FIR_TAPS,
                                                   FE_DECIM, fe_fir_taps,
                                                   fir_state, BLOCK_SIZE);
-  packet.sync = SYNC_WORD;
-
-#if FRONT_END_TEST
   arm_rfft_fast_init_f32(&fourier_instance, FE_FRAME);
   arm_mat_init_f32(&mel_matrix, FE_MEL_BANDS, FE_MEL_BINS,
                    (float32_t *)fe_mel);
-  mel_packet.sync = MEL_SYNC_WORD;
-#endif
 
   ICACHE->CR |= ICACHE_CR_EN;
 
@@ -270,8 +295,7 @@ int main(void)
   DWT->CYCCNT  = 0;
   DWT->CTRL   |= DWT_CTRL_CYCCNTENA_Msk;
 
-#if AE_TEST
-  /* AE self test: no ADC, no packets -> one text line per second */
+  /* network: runtime, context, work memory, input and output address */
   __HAL_RCC_CRC_CLK_ENABLE();
 
   ae_buffers[0] = ae_activations;
@@ -280,66 +304,65 @@ int main(void)
   ae_codes[2]   = stai_ae_fan_set_activations(ae_context, ae_buffers,
                                               STAI_AE_FAN_ACTIVATIONS_NUM);
   ae_codes[3]   = stai_ae_fan_get_inputs(ae_context, ae_inputs,
-                                         &ae_in_count);
+                                         &ae_count);
   ae_codes[4]   = stai_ae_fan_get_outputs(ae_context, ae_outputs,
-                                          &ae_out_count);
+                                          &ae_count);
 
   snprintf(uart_text, sizeof(uart_text),
-           "\r\nS13 | AE TEST | runtime 0x%lx | init 0x%lx | act 0x%lx"
-           " | in 0x%lx n %lu | out 0x%lx n %lu | ctx %lu B\r\n",
-           ae_codes[0], ae_codes[1], ae_codes[2],
-           ae_codes[3], (uint32_t)ae_in_count,
-           ae_codes[4], (uint32_t)ae_out_count,
-           (uint32_t)STAI_AE_FAN_CONTEXT_SIZE);
+           "\r\nS13 | CLOCK %lu Hz | FIR INIT %d | AE INIT 0x%lx 0x%lx"
+           " 0x%lx 0x%lx 0x%lx\r\n",
+           SystemCoreClock, fir_status, ae_codes[0], ae_codes[1],
+           ae_codes[2], ae_codes[3], ae_codes[4]);
   HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                     strlen(uart_text), HAL_MAX_DELAY);
 
-  while (1)
+  /* test 1: one window from the Mac -> same output as int8 ONNX */
+  memcpy(ae_inputs[0], ae_test_input, sizeof(ae_test_input));
+  ae_status = stai_ae_fan_run(ae_context, STAI_MODE_SYNC);
+  ae_output = (float *)ae_outputs[0];
+  for (n = 0; n < AE_TEST_SIZE; n++)
   {
-    memcpy(ae_inputs[0], ae_test_input, sizeof(ae_test_input));
-
-    cycle_start = DWT->CYCCNT;
-    ae_status   = stai_ae_fan_run(ae_context, STAI_MODE_SYNC);
-    ae_cycles   = DWT->CYCCNT - cycle_start;
-    ae_runs++;
-
-    ae_output = (float *)ae_outputs[0];
-    diff_max  = 0.0f;
-    error_sum = 0.0f;
-    for (n = 0; n < AE_TEST_SIZE; n++)
+    diff = fabsf(ae_output[n] - ae_test_output[n]);
+    if (diff > diff_max)
     {
-      diff = fabsf(ae_output[n] - ae_test_output[n]);
-      if (diff > diff_max)
-      {
-        diff_max = diff;
-      }
-      error      = ae_output[n] - ae_test_input[n];
-      error_sum += error * error;
+      diff_max = diff;
     }
-
-    snprintf(uart_text, sizeof(uart_text),
-             "AE    | run %lu | status 0x%lx | cycles %lu"
-             " | out diff %.6f | score %.6f | ref %.6f\r\n",
-             ae_runs, ae_status, ae_cycles, (double)diff_max,
-             (double)(error_sum / AE_TEST_SIZE), (double)AE_TEST_SCORE);
-    HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
-                      strlen(uart_text), HAL_MAX_DELAY);
-
-    HAL_Delay(AE_TEST_EVERY_MS);
+    error      = ae_output[n] - ae_test_input[n];
+    error_sum += error * error;
   }
-#endif
+  snprintf(uart_text, sizeof(uart_text),
+           "TEST1 | status 0x%lx | out diff %.6f | score %.6f"
+           " | ref %.6f\r\n",
+           ae_status, (double)diff_max,
+           (double)(error_sum / AE_TEST_SIZE), (double)AE_TEST_SCORE);
+  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                    strlen(uart_text), HAL_MAX_DELAY);
+
+  /* test 2: raw log-Mel frames from the Mac -> same path as live */
+  ae_frames = 0;
+  for (n = 0; n < AE_TEST_FRAMES; n++)
+  {
+    score = ae_window_push(ae_test_mel[n]);
+    if (score >= 0.0f)
+    {
+      score_sum += score;
+      test_windows++;
+    }
+  }
+  snprintf(uart_text, sizeof(uart_text),
+           "TEST2 | status 0x%lx | windows %lu | score %.6f"
+           " | ref %.6f | ae cycles %lu\r\n",
+           ae_status, test_windows, (double)(score_sum / test_windows),
+           (double)AE_TEST_CLIP_SCORE, ae_cycles);
+  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                    strlen(uart_text), HAL_MAX_DELAY);
+
+  /* live: empty window, then ADC + DMA + timer */
+  ae_frames = 0;
+  score_sum = 0.0f;
 
   HAL_ADCEx_Calibration_Start(&hadc1, ADC_CALIB_OFFSET, ADC_SINGLE_ENDED);
   HAL_ADC_Start_DMA(&hadc1, (uint32_t *)dma_buffer, DMA_BUFFER_SIZE);
-
-  snprintf(uart_text, sizeof(uart_text),
-           "\r\nS13 | FS %d Hz | DECIM %d | TAPS %d | PACKET %u B"
-           " | CLOCK %lu Hz | FIR INIT %d | TEST %d\r\n",
-           FE_FS_HZ, FE_DECIM, FE_FIR_TAPS, (unsigned int)sizeof(packet),
-           SystemCoreClock, fir_status, FRONT_END_TEST);
-  HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
-                    strlen(uart_text), HAL_MAX_DELAY);
-
   HAL_TIM_Base_Start(&htim6);
 
   /* USER CODE END 2 */
@@ -356,11 +379,15 @@ int main(void)
     {
       cycle_start     = DWT->CYCCNT;
       blocks_snapshot = blocks_ready;
+      if ((blocks_snapshot - blocks_done) > 1)
+      {
+        blocks_lost += blocks_snapshot - blocks_done - 1;
+      }
       blocks_done     = blocks_snapshot;
       half_ready      = ((blocks_snapshot % 2) == 1) ? 0 : 1;
       half_start      = half_ready * BLOCK_SIZE;
 
-      clip_count = 0;
+      /* ADC codes -> float around zero, count codes at the rails */
       for (n = 0; n < BLOCK_SIZE; n++)
       {
         raw_code     = dma_buffer[half_start + n];
@@ -373,6 +400,7 @@ int main(void)
 
       arm_fir_decimate_f32(&fir_instance, fir_input, fir_output, BLOCK_SIZE);
 
+      /* 256 samples at 25 kHz -> int16 as in the s12 WAV files */
       for (n = 0; n < FE_HOP; n++)
       {
         sample = SAMPLE_SCALE * fir_output[n];
@@ -384,22 +412,17 @@ int main(void)
         {
           sample = -SAMPLE_LIMIT;
         }
-        packet.samples[n] = (int16_t)lrintf(sample);
+        hop_now[n] = (int16_t)lrintf(sample);
       }
+      hop_count++;
 
-      packet.block  = blocks_snapshot;
-      packet.cycles = cycle_last;
-      packet.clips  = clip_count;
-      HAL_UART_Transmit(&huart2, (uint8_t *)&packet, sizeof(packet),
-                        HAL_MAX_DELAY);
-
-#if FRONT_END_TEST
-      if ((blocks_snapshot % TEST_EVERY_BLOCKS) == 0)
+      /* frame = last hop + this hop -> log-Mel -> network */
+      if (hop_count >= 2)
       {
         for (n = 0; n < FE_HOP; n++)
         {
           frame_input[n]          = (float)hop_last[n] / SAMPLE_SCALE;
-          frame_input[FE_HOP + n] = (float)packet.samples[n] / SAMPLE_SCALE;
+          frame_input[FE_HOP + n] = (float)hop_now[n] / SAMPLE_SCALE;
         }
 
         frame_mean = 0.0f;
@@ -423,20 +446,58 @@ int main(void)
                        + fourier_output[2 * n + 1] * fourier_output[2 * n + 1];
         }
 
-        arm_mat_vec_mult_f32(&mel_matrix, bin_power, mel_packet.mel);
-        for (m = 0; m < FE_MEL_BANDS; m++)
+        arm_mat_vec_mult_f32(&mel_matrix, bin_power, mel_frame);
+        for (n = 0; n < FE_MEL_BANDS; n++)
         {
-          mel_packet.mel[m] = logf(mel_packet.mel[m] + FE_LOG_FLOOR);
+          mel_frame[n] = logf(mel_frame[n] + FE_LOG_FLOOR);
         }
 
-        mel_packet.block = blocks_snapshot;
-        HAL_UART_Transmit(&huart2, (uint8_t *)&mel_packet,
-                          sizeof(mel_packet), HAL_MAX_DELAY);
+        score = ae_window_push(mel_frame);
+        if (score >= 0.0f)
+        {
+          score_sum += score;
+          if (score > score_max)
+          {
+            score_max = score;
+          }
+          if (ae_cycles > ae_cycles_max)
+          {
+            ae_cycles_max = ae_cycles;
+          }
+          report_frames++;
+        }
       }
-      memcpy(hop_last, packet.samples, sizeof(hop_last));
-#endif
+      memcpy(hop_last, hop_now, sizeof(hop_last));
 
       cycle_last = DWT->CYCCNT - cycle_start;
+      if (cycle_last > cycle_max)
+      {
+        cycle_max = cycle_last;
+      }
+
+      /* one text line every REPORT_FRAMES windows (~1 s) */
+      if (report_frames == REPORT_FRAMES)
+      {
+        report_count++;
+        snprintf(uart_text, sizeof(uart_text),
+                 "AE    | %4lu | status 0x%lx | score %.4f | max %.4f"
+                 " | ae %lu | block %lu | load %lu %% | lost %lu"
+                 " | clips %lu\r\n",
+                 report_count, ae_status,
+                 (double)(score_sum / REPORT_FRAMES), (double)score_max,
+                 ae_cycles_max, cycle_max,
+                 (cycle_max * 100U) / BLOCK_CYCLES, blocks_lost,
+                 clip_count);
+        HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
+                          strlen(uart_text), HAL_MAX_DELAY);
+
+        report_frames = 0;
+        score_sum     = 0.0f;
+        score_max     = 0.0f;
+        ae_cycles_max = 0;
+        cycle_max     = 0;
+        clip_count    = 0;
+      }
     }
   }
   /* USER CODE END 3 */
