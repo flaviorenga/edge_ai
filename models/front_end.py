@@ -77,15 +77,17 @@ def mel_to_hz(
     return 700.0 * (10.0 ** (mel / 2595.0) - 1.0)
 
 
-def mel_matrix() -> np.ndarray:
+def mel_matrix(
+    frame: int = FRAME
+) -> np.ndarray:
 
     # NOTE: MEL_BANDS triangles, edges at even steps on the Mel scale,
-    #       peak 1, no area scale -> shape (MEL_BANDS, FRAME // 2 + 1)
+    #       peak 1, no area scale -> shape (MEL_BANDS, frame // 2 + 1)
     edges_hz = mel_to_hz(np.linspace(hz_to_mel(MEL_LOW_HZ),
                                      hz_to_mel(MEL_HIGH_HZ),
                                      MEL_BANDS + 2))
-    bin_hz = np.arange(FRAME // 2 + 1) * FS_OUT_HZ / FRAME
-    weights = np.zeros((MEL_BANDS, FRAME // 2 + 1))
+    bin_hz = np.arange(frame // 2 + 1) * FS_OUT_HZ / frame
+    weights = np.zeros((MEL_BANDS, frame // 2 + 1))
     for m in range(MEL_BANDS):
         low, top, high = edges_hz[m], edges_hz[m + 1], edges_hz[m + 2]
         rise = (bin_hz - low) / (top - low)
@@ -96,16 +98,19 @@ def mel_matrix() -> np.ndarray:
 
 def log_mel(
     samples: np.ndarray,
-    weights: np.ndarray
+    weights: np.ndarray,
+    frame: int = FRAME
 ) -> np.ndarray:
 
-    # NOTE: frame t = samples [t HOP, t HOP + FRAME) -> mean out, Hann,
+    # NOTE: frame t = samples [t HOP, t HOP + frame) -> mean out, Hann,
     #       power spectrum, Mel sum, natural log
-    count = 1 + (len(samples) - FRAME) // HOP
+    #       (frame other than FRAME -> only for the 512 vs 1024 check)
+    hann = 0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(frame) / frame)
+    count = 1 + (len(samples) - frame) // HOP
     image = np.zeros((MEL_BANDS, count))
     for t in range(count):
-        frame = samples[t * HOP:t * HOP + FRAME]
-        power = np.abs(np.fft.rfft((frame - frame.mean()) * HANN)) ** 2
+        part = samples[t * HOP:t * HOP + frame]
+        power = np.abs(np.fft.rfft((part - part.mean()) * hann)) ** 2
         image[:, t] = np.log(weights @ power + LOG_FLOOR)
     return image
 
