@@ -225,6 +225,8 @@ int main(void)
   uint32_t report_frames        = 0;
   uint32_t report_count         = 0;
   uint32_t test_windows         = 0;
+  uint32_t alarm_now;
+  uint32_t alarm_count          = 0;
   uint32_t ae_codes[5];
   stai_size ae_count;
 
@@ -340,9 +342,9 @@ int main(void)
 
   snprintf(uart_text, sizeof(uart_text),
            "\r\nS13 | CLOCK %lu Hz | FIR INIT %d | AE INIT 0x%lx 0x%lx"
-           " 0x%lx 0x%lx 0x%lx\r\n",
+           " 0x%lx 0x%lx 0x%lx | THR %.4f\r\n",
            SystemCoreClock, fir_status, ae_codes[0], ae_codes[1],
-           ae_codes[2], ae_codes[3], ae_codes[4]);
+           ae_codes[2], ae_codes[3], ae_codes[4], (double)AE_THRESHOLD);
   HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                     strlen(uart_text), HAL_MAX_DELAY);
 
@@ -544,15 +546,17 @@ int main(void)
       if (report_frames == REPORT_FRAMES)
       {
         report_count++;
+        alarm_now = ((score_sum / REPORT_FRAMES) > AE_THRESHOLD) ? 1 : 0;
+        alarm_count += alarm_now;
         snprintf(uart_text, sizeof(uart_text),
                  "AE    | %4lu | status 0x%lx | score %.4f | max %.4f"
                  " | ae %lu | block %lu | load %lu %% | lost %lu"
-                 " | clips %lu\r\n",
+                 " | clips %lu | alarm %lu | alarms %lu\r\n",
                  report_count, ae_status,
                  (double)(score_sum / REPORT_FRAMES), (double)score_max,
                  ae_cycles_max, cycle_max,
                  (cycle_max * 100U) / BLOCK_CYCLES, blocks_lost,
-                 clip_count);
+                 clip_count, alarm_now, alarm_count);
         HAL_UART_Transmit(&huart2, (uint8_t *)uart_text,
                           strlen(uart_text), HAL_MAX_DELAY);
 

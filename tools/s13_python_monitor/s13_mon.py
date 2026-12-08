@@ -50,20 +50,22 @@ def main() -> None:
             line = port.readline().decode(errors="replace").strip()
             boot = boot or line.startswith("S13 |")
             if boot and line.startswith(TAGS):
-                print(line, flush=True)
-                log.write(line + "\n")
+                stamp = time.strftime("%H:%M:%S")
+                print(f"{stamp} {line}", flush=True)
+                log.write(f"{stamp} {line}\n")
                 lines.append(line)
 
-    # NOTE: live AE line -> fields 3 score, 7 load, 8 lost
+    # NOTE: live AE line -> fields 3 score, 7 load, 8 lost, 10 alarm
     rows = [[f.strip() for f in line.split("|")] for line in lines
             if line.startswith("AE") and "load" in line]
     if rows:
         score = [float(r[3].split()[1]) for r in rows]
         load = [int(r[7].split()[1]) for r in rows]
         lost = int(rows[-1][8].split()[1])
+        alarm = sum(int(r[10].split()[1]) for r in rows if len(r) > 10)
         print(f"sum   | lines {len(rows)} | score {min(score):.4f} .."
               f" {max(score):.4f} | load max {max(load)} %"
-              f" | lost {lost}", flush=True)
+              f" | lost {lost} | alarm {alarm}", flush=True)
 
     # NOTE: CYC line -> fields 2..7 = largest cycles of each stage
     rows = [[f.strip() for f in line.split("|")] for line in lines

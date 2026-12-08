@@ -2,7 +2,7 @@
   ******************************************************************************
   * @file    ae_fan.h
   * @author  AST Embedded Analytics Research Platform
-  * @date    2026-12-06T15:08:24+0100
+  * @date    2026-12-08T18:51:49+0100
   * @brief   ST.AI Tool Automatic Code Generator for Embedded NN computing
   ******************************************************************************
   * @attention
@@ -23,12 +23,12 @@
 
 /*****************************************************************************/
 /*  Original model name and signature  */
-#define STAI_AE_FAN_ORIGIN_MODEL_NAME         "ae_fan_int8"
-#define STAI_AE_FAN_ORIGIN_MODEL_SIGNATURE    "0x50116969bce015bdd22f083773ad9f66"
+#define STAI_AE_FAN_ORIGIN_MODEL_NAME         "ae_board_int8"
+#define STAI_AE_FAN_ORIGIN_MODEL_SIGNATURE    "0x2f241107a94ddb6488c40a70088f215c"
 
 /*  Generated model name and signature  */
 #define STAI_AE_FAN_MODEL_NAME                "ae_fan"
-#define STAI_AE_FAN_MODEL_SIGNATURE           (0x05db98265b485a94)
+#define STAI_AE_FAN_MODEL_SIGNATURE           (0xe8feadd5632f52b2)
 
 
 /*****************************************************************************/

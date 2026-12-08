@@ -3,29 +3,37 @@
 # Author: Francesco Giuseppe Gillio
 # ===========================================================================
 
+import sys
+
 import numpy as np
 import onnxruntime as ort
 
 from ae_train import AE_DIR, CONTEXT, DCASE_DIR, INPUT_SIZE
 from front_end import MEL_BANDS, SCRIPT_DIR, c_array
 
-ROW = 0                     # window of ae_fan_val.npz for test 1
-CLIP = 0                    # test clip of fan_logmel.npz for test 2
+ROW = 0                     # window of the validate file for test 1
+CLIP = 0                    # DCASE test clip for test 2 (dcase mode)
 FRAMES = 20                 # raw log-Mel frames of test 2 -> 16 windows
+ALARM_PCT = 99.0            # board threshold = percentile (board mode)
+SEC_WINDOWS = 98            # windows per decision (~1 s, as on the board)
+SESSIONS = ("s1", "s2", "s3", "s4")
 
 INC_DIR = (SCRIPT_DIR.parent / "firmware" / "s13_ADC_mic_DMA_FIR_AE"
            / "Core" / "Inc")
 NORM_PATH = INC_DIR / "ae_norm.h"
 TEST_PATH = INC_DIR / "ae_test_vector.h"
+FAN_DIR = SCRIPT_DIR / "data" / "fan"
 
 
 def norm_write(
     mean: np.ndarray,
-    std: np.ndarray
+    std: np.ndarray,
+    thresh: float
 ) -> None:
 
     # NOTE: band mean and std of the train set -> the board scales each
-    #       log-Mel band as (mel - mean) / std, same as in training
+    #       log-Mel band as (mel - mean) / std, same as in training;
+    #       AE_THRESHOLD -> alarm when the ~1 s mean score is above it
     lines = [
         "/* ae_norm.h -> made by models/ae_vector.py, do not edit */",
         "",
@@ -34,6 +42,7 @@ def norm_write(
         "",
         f"#define AE_CONTEXT        {CONTEXT}",
         f"#define AE_BANDS          {MEL_BANDS}",
+        f"#define AE_THRESHOLD      {thresh:.9e}f",
         "",
     ]
     lines += c_array("ae_band_mean", mean, "[AE_BANDS]")
@@ -84,36 +93,84 @@ def window_score(
     return out, float(np.mean((out.astype(np.float64) - row) ** 2))
 
 
+def board_threshold(
+    session: ort.InferenceSession,
+    mean: np.ndarray,
+    std: np.ndarray
+) -> tuple:
+
+    # NOTE: same clean train seconds as fan_final.py, scored by the int8
+    #       model the board runs -> ALARM_PCT percentile
+    seconds = []
+    for name in SESSIONS:
+        data = np.load(FAN_DIR / f"{name}_normal.npz")
+        frames = ((data["mel"].T - mean) / std).astype(np.float32)
+        valid = np.lib.stride_tricks.sliding_window_view(
+            data["keep"], CONTEXT).all(axis=1)
+        for first in range(0, len(valid) - SEC_WINDOWS + 1, SEC_WINDOWS):
+            if not valid[first:first + SEC_WINDOWS].all():
+                continue
+            scores = [window_score(session,
+                                   frames[t:t + CONTEXT].reshape(-1))[1]
+                      for t in range(first, first + SEC_WINDOWS)]
+            seconds.append(np.mean(scores))
+    return float(np.percentile(seconds, ALARM_PCT)), len(seconds)
+
+
 def main() -> None:
 
-    session = ort.InferenceSession(str(AE_DIR / "ae_fan_int8.onnx"))
-    norm = np.load(AE_DIR / "ae_fan_norm.npz")
+    # NOTE: python ae_vector.py [dcase | board], default dcase
+    mode = sys.argv[1] if len(sys.argv) > 1 else "dcase"
+    if mode == "board":
+        model_path = FAN_DIR / "ae_board_int8.onnx"
+        norm = np.load(FAN_DIR / "ae_board_norm.npz")
+        val_path = FAN_DIR / "ae_board_val.npz"
+    else:
+        model_path = AE_DIR / "ae_fan_int8.onnx"
+        norm = np.load(AE_DIR / "ae_fan_norm.npz")
+        val_path = AE_DIR / "ae_fan_val.npz"
+    session = ort.InferenceSession(str(model_path))
     mean = norm["band_mean"].astype(np.float32).reshape(-1)
     std = norm["band_std"].astype(np.float32).reshape(-1)
-    print(f"norm  | bands {mean.size} | mean {mean.min():+.2f} .."
-          f" {mean.max():+.2f} | std {std.min():.3f} .. {std.max():.3f}",
-          flush=True)
+    print(f"model | {mode} | {model_path.name} | std {std.min():.3f} .."
+          f" {std.max():.3f}", flush=True)
 
-    # NOTE: test 1 -> same window as in step 2.9
-    rows = np.load(AE_DIR / "ae_fan_val.npz")["m_inputs_1"]
+    # NOTE: test 1 -> one window of the validate file
+    rows = np.load(val_path)["m_inputs_1"]
     row = rows[ROW].reshape(-1).astype(np.float32)
     out, score = window_score(session, row)
     print(f"test1 | row {ROW} | score {score:.6f}", flush=True)
 
     # NOTE: test 2 -> raw frames, float32 scale as on the board, then
     #       windows frame after frame with step 1, as in training
-    data = np.load(DCASE_DIR / "fan_logmel.npz")
-    picks = np.flatnonzero(data["split"] == "test")
-    mel = data["images"][picks[CLIP], :, :FRAMES].T.astype(np.float32)
+    if mode == "board":
+        data = np.load(FAN_DIR / "s4_normal.npz")
+        keep = data["keep"]
+        start = next(t for t in range(len(keep) - FRAMES)
+                     if keep[t:t + FRAMES].all())
+        mel = data["mel"][:, start:start + FRAMES].T.astype(np.float32)
+        label = f"s4_normal frame {start}"
+    else:
+        data = np.load(DCASE_DIR / "fan_logmel.npz")
+        picks = np.flatnonzero(data["split"] == "test")
+        mel = data["images"][picks[CLIP], :, :FRAMES].T.astype(np.float32)
+        label = f"clip {CLIP} {data['label'][picks[CLIP]]}"
     scaled = (mel - mean) / std
     scores = [window_score(session, scaled[t:t + CONTEXT].reshape(-1))[1]
               for t in range(FRAMES - CONTEXT + 1)]
     clip_score = float(np.mean(scores))
-    print(f"test2 | clip {CLIP} | label {data['label'][picks[CLIP]]}"
-          f" | frames {FRAMES} | windows {len(scores)}"
+    print(f"test2 | {label} | frames {FRAMES} | windows {len(scores)}"
           f" | score {clip_score:.6f}", flush=True)
 
-    norm_write(mean, std)
+    # NOTE: board threshold from the int8 model, dcase mode -> none
+    thresh = 0.0
+    if mode == "board":
+        thresh, count = board_threshold(session, mean, std)
+        print(f"thr   | int8 | {ALARM_PCT:.0f}th pct of {count} seconds"
+              f" | {thresh:.4f} | float {float(norm['threshold']):.4f}",
+              flush=True)
+
+    norm_write(mean, std, thresh)
     test_write(row, out, score, mel, clip_score)
     for path in (NORM_PATH, TEST_PATH):
         print(f"file  | {path.name} | {path.stat().st_size / 1000.0:.1f} kB",

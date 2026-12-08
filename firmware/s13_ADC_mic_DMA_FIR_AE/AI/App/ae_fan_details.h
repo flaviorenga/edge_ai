@@ -1,7 +1,7 @@
 /**
   ******************************************************************************
   * @file    ae_fan.h
-  * @date    2026-12-06T15:08:24+0100
+  * @date    2026-12-08T18:51:49+0100
   * @brief   ST.AI Tool Automatic Code Generator for Embedded NN computing
   ******************************************************************************
   * @attention
@@ -23,17 +23,17 @@
 const stai_network_details g_ae_fan_details = {
   .tensors = (const stai_tensor[13]) {
    { .size_bytes = 1280, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_FLOAT32, .shape = {2, (const int32_t[2]){1, 320}}, .scale = {0, NULL}, .zeropoint = {0, NULL}, .name = "input_output" },
-   { .size_bytes = 320, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 320}}, .scale = {1, (const float[1]){0.05601360276341438}}, .zeropoint = {1, (const int16_t[1]){-4}}, .name = "input_QuantizeLinear_Output_output" },
-   { .size_bytes = 128, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 128}}, .scale = {1, (const float[1]){0.030931927263736725}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu0_output" },
-   { .size_bytes = 128, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 128}}, .scale = {1, (const float[1]){0.03377530351281166}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu1_output" },
-   { .size_bytes = 128, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 128}}, .scale = {1, (const float[1]){0.02538129687309265}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu2_output" },
-   { .size_bytes = 128, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 128}}, .scale = {1, (const float[1]){0.0758332684636116}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu3_output" },
-   { .size_bytes = 8, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 8}}, .scale = {1, (const float[1]){0.02553332783281803}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu4_output" },
-   { .size_bytes = 128, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 128}}, .scale = {1, (const float[1]){0.02816605381667614}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu5_output" },
-   { .size_bytes = 128, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 128}}, .scale = {1, (const float[1]){0.026586877182126045}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu6_output" },
-   { .size_bytes = 128, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 128}}, .scale = {1, (const float[1]){0.028186358511447906}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu7_output" },
-   { .size_bytes = 128, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 128}}, .scale = {1, (const float[1]){0.01860365830361843}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu8_output" },
-   { .size_bytes = 320, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 320}}, .scale = {1, (const float[1]){0.04057461768388748}}, .zeropoint = {1, (const int16_t[1]){-39}}, .name = "output_QuantizeLinear_Input_output" },
+   { .size_bytes = 320, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 320}}, .scale = {1, (const float[1]){0.04799414053559303}}, .zeropoint = {1, (const int16_t[1]){40}}, .name = "input_QuantizeLinear_Output_output" },
+   { .size_bytes = 128, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 128}}, .scale = {1, (const float[1]){0.03537112474441528}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu0_output" },
+   { .size_bytes = 128, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 128}}, .scale = {1, (const float[1]){0.04099055379629135}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu1_output" },
+   { .size_bytes = 128, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 128}}, .scale = {1, (const float[1]){0.014135682955384254}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu2_output" },
+   { .size_bytes = 128, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 128}}, .scale = {1, (const float[1]){0.03203606605529785}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu3_output" },
+   { .size_bytes = 8, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 8}}, .scale = {1, (const float[1]){0.006256458815187216}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu4_output" },
+   { .size_bytes = 128, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 128}}, .scale = {1, (const float[1]){0.05102415755391121}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu5_output" },
+   { .size_bytes = 128, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 128}}, .scale = {1, (const float[1]){0.07689885795116425}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu6_output" },
+   { .size_bytes = 128, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 128}}, .scale = {1, (const float[1]){0.09494829177856445}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu7_output" },
+   { .size_bytes = 128, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 128}}, .scale = {1, (const float[1]){0.009333806112408638}}, .zeropoint = {1, (const int16_t[1]){-128}}, .name = "relu8_output" },
+   { .size_bytes = 320, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_S8, .shape = {2, (const int32_t[2]){1, 320}}, .scale = {1, (const float[1]){0.03713218495249748}}, .zeropoint = {1, (const int16_t[1]){71}}, .name = "output_QuantizeLinear_Input_output" },
    { .size_bytes = 1280, .flags = (STAI_FLAG_HAS_BATCH|STAI_FLAG_CHANNEL_LAST), .format = STAI_FORMAT_FLOAT32, .shape = {2, (const int32_t[2]){1, 320}}, .scale = {0, NULL}, .zeropoint = {0, NULL}, .name = "output_QuantizeLinear_Input_0_conversion_output" }
   },
   .nodes = (const stai_node_details[12]){

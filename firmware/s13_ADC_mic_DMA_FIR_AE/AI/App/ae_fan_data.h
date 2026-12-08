@@ -2,7 +2,7 @@
   ******************************************************************************
   * @file    ae_fan_data.h
   * @author  AST Embedded Analytics Research Platform
-  * @date    2026-12-06T15:08:24+0100
+  * @date    2026-12-08T18:51:49+0100
   * @brief   AI Tool Automatic Code Generator for Embedded NN computing
   ******************************************************************************
   * Copyright (c) 2026 STMicroelectronics.
