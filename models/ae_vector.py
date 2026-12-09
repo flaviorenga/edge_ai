@@ -14,7 +14,7 @@ from front_end import MEL_BANDS, SCRIPT_DIR, c_array
 ROW = 0                     # window of the validate file for test 1
 CLIP = 0                    # DCASE test clip for test 2 (dcase mode)
 FRAMES = 20                 # raw log-Mel frames of test 2 -> 16 windows
-ALARM_PCT = 99.0            # board threshold = percentile (board mode)
+ALARM_PCT = 99.0            # board threshold = percentile (bench mode)
 SEC_WINDOWS = 98            # windows per decision (~1 s, as on the board)
 SESSIONS = ("s1", "s2", "s3", "s4")
 
@@ -22,7 +22,7 @@ INC_DIR = (SCRIPT_DIR.parent / "firmware" / "s13_ADC_mic_DMA_FIR_AE"
            / "Core" / "Inc")
 NORM_PATH = INC_DIR / "ae_norm.h"
 TEST_PATH = INC_DIR / "ae_test_vector.h"
-FAN_DIR = SCRIPT_DIR / "data" / "fan"
+BENCH_DIR = SCRIPT_DIR / "data" / "bench"
 
 
 def norm_write(
@@ -99,11 +99,11 @@ def board_threshold(
     std: np.ndarray
 ) -> tuple:
 
-    # NOTE: same clean train seconds as fan_final.py, scored by the int8
+    # NOTE: same clean train seconds as bench_final.py, scored by the int8
     #       model the board runs -> ALARM_PCT percentile
     seconds = []
     for name in SESSIONS:
-        data = np.load(FAN_DIR / f"{name}_normal.npz")
+        data = np.load(BENCH_DIR / f"{name}_normal.npz")
         frames = ((data["mel"].T - mean) / std).astype(np.float32)
         valid = np.lib.stride_tricks.sliding_window_view(
             data["keep"], CONTEXT).all(axis=1)
@@ -119,12 +119,12 @@ def board_threshold(
 
 def main() -> None:
 
-    # NOTE: python ae_vector.py [dcase | board], default dcase
+    # NOTE: python ae_vector.py [dcase | bench], default dcase
     mode = sys.argv[1] if len(sys.argv) > 1 else "dcase"
-    if mode == "board":
-        model_path = FAN_DIR / "ae_board_int8.onnx"
-        norm = np.load(FAN_DIR / "ae_board_norm.npz")
-        val_path = FAN_DIR / "ae_board_val.npz"
+    if mode == "bench":
+        model_path = BENCH_DIR / "bench_ae_int8.onnx"
+        norm = np.load(BENCH_DIR / "bench_ae_norm.npz")
+        val_path = BENCH_DIR / "bench_ae_val.npz"
     else:
         model_path = AE_DIR / "ae_fan_int8.onnx"
         norm = np.load(AE_DIR / "ae_fan_norm.npz")
@@ -143,8 +143,8 @@ def main() -> None:
 
     # NOTE: test 2 -> raw frames, float32 scale as on the board, then
     #       windows frame after frame with step 1, as in training
-    if mode == "board":
-        data = np.load(FAN_DIR / "s4_normal.npz")
+    if mode == "bench":
+        data = np.load(BENCH_DIR / "s4_normal.npz")
         keep = data["keep"]
         start = next(t for t in range(len(keep) - FRAMES)
                      if keep[t:t + FRAMES].all())
@@ -164,7 +164,7 @@ def main() -> None:
 
     # NOTE: board threshold from the int8 model, dcase mode -> none
     thresh = 0.0
-    if mode == "board":
+    if mode == "bench":
         thresh, count = board_threshold(session, mean, std)
         print(f"thr   | int8 | {ALARM_PCT:.0f}th pct of {count} seconds"
               f" | {thresh:.4f} | float {float(norm['threshold']):.4f}",

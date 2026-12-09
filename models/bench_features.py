@@ -12,7 +12,7 @@ from front_end import (FRAME, FS_OUT_HZ, HOP, LOG_FLOOR, SCRIPT_DIR, log_mel,
                        mel_matrix)
 
 DATA_DIR = SCRIPT_DIR / "data" / "s12"
-OUT_DIR = SCRIPT_DIR / "data" / "fan"
+OUT_DIR = SCRIPT_DIR / "data" / "bench"
 SESSIONS = ("s1", "s2", "s3", "s4")
 KINDS = ("background", "normal", "intake", "medium", "tape")
 SAMPLE_SCALE = 4.0          # WAV int16 = 4 x ADC code

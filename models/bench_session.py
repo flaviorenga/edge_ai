@@ -101,8 +101,8 @@ def pair_check(
 
 def main() -> None:
 
-    # NOTE: python session_check.py s1
-    #       python session_check.py pair <base folder> <test folder>
+    # NOTE: python bench_session.py s1
+    #       python bench_session.py pair <base folder> <test folder>
     weights = mel_matrix()
     if len(sys.argv) == 4 and sys.argv[1] == "pair":
         pair_check(Path(sys.argv[2]), Path(sys.argv[3]), weights)

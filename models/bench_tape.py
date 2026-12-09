@@ -131,7 +131,7 @@ def figure_draw(
 
 def main() -> None:
 
-    # NOTE: python tape_check.py [folder with the fan_* sessions]
+    # NOTE: python bench_tape.py [folder with the fan_* sessions]
     #       normal = last fan_<speed> (after the tape), control = first one
     folder = Path(sys.argv[1]) if len(sys.argv) > 1 else PILOT_DIR
     deltas = {}

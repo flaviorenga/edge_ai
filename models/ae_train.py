@@ -28,7 +28,7 @@ STD_FLOOR = 1e-3            # guard of the band std
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 DCASE_DIR = SCRIPT_DIR / "data" / "dcase24"
-AE_DIR = SCRIPT_DIR / "data" / "ae"
+AE_DIR = SCRIPT_DIR / "data" / "dcase_ae"
 
 
 class AutoEncoder(nn.Module):
