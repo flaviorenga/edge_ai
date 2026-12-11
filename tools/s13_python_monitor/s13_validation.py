@@ -13,6 +13,11 @@ import numpy as np
 import onnxruntime as ort
 import serial
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPT_DIR.parents[1] / "models"))
+
+from paths import BENCH_AE_DIR
+
 BAUD = 921600               # [Bd] USART2 of the board
 CLOCK_HZ = 128e6            # [Hz] core clock of the board
 SIZE = 320                  # network input and output, float32
@@ -21,8 +26,9 @@ PACKET = 16 + 4 * SIZE      # sync, index, cycles, status + output [B]
 BOOT_SEC = 5.0              # [s] wait for the line "VAL | ready"
 RESET_CMD = ["STM32_Programmer_CLI", "-c", "port=SWD", "-rst"]
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-AE_DIR = SCRIPT_DIR.parent.parent / "models" / "data" / "ae"
+# NOTE: model on the board (s13-v5) -> bench FC-AE and its windows
+MODEL_PATH = BENCH_AE_DIR / "bench_ae_int8.onnx"
+VAL_PATH = BENCH_AE_DIR / "bench_ae_val.npz"
 
 
 def board_reset() -> bool:
@@ -71,12 +77,13 @@ def board_run(
 
 def main() -> None:
 
-    rows = np.load(AE_DIR / "ae_fan_val.npz")["m_inputs_1"]
+    # NOTE: python s13_validation.py, with AE_VAL 1 on the board
+    rows = np.load(VAL_PATH)["m_inputs_1"]
     rows = rows.reshape(len(rows), SIZE).astype(np.float32)
-    session = ort.InferenceSession(str(AE_DIR / "ae_fan_int8.onnx"))
+    session = ort.InferenceSession(str(MODEL_PATH))
     refs = np.concatenate([session.run(None, {"input": row[None, :]})[0]
                            for row in rows]).astype(np.float32)
-    print(f"onnx  | ae_fan_int8.onnx | windows {len(rows)} | size {SIZE}",
+    print(f"onnx  | {MODEL_PATH.name} | windows {len(rows)} | size {SIZE}",
           flush=True)
 
     port = serial.Serial(glob.glob("/dev/cu.usbmodem*")[0], BAUD,
