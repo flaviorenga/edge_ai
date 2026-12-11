@@ -8,8 +8,9 @@ import torch
 from sklearn.metrics import roc_auc_score
 
 from ae_train import CONTEXT, SEED, AutoEncoder
-from bench_features import OUT_DIR, SKIP_SEC
+from bench_features import SKIP_SEC
 from front_end import FS_OUT_HZ, HOP
+from paths import BENCH_AE_DIR, BENCH_FEATURES_DIR
 
 EPOCHS = 30
 BATCH = 512
@@ -31,7 +32,7 @@ def record_load(
 ) -> tuple:
 
     # NOTE: frames (T, 64) and keep mask (T,) of one recording, or None
-    path = OUT_DIR / f"{session}_{kind}.npz"
+    path = BENCH_FEATURES_DIR / f"{session}_{kind}.npz"
     if not path.exists():
         return None
     data = np.load(path)
@@ -207,9 +208,12 @@ def main() -> None:
                   f" | alarm/h {3600.0 * np.mean(sec[later] > local):6.1f}",
                   flush=True)
             test_print("s4", found, local, sec[later])
-            torch.save(model.state_dict(), OUT_DIR / "bench_fold_c.pt")
-            np.savez(OUT_DIR / "bench_fold_c_norm.npz", band_mean=mean,
-                     band_std=std, threshold=thresh, threshold_s4=local)
+            BENCH_AE_DIR.mkdir(parents=True, exist_ok=True)
+            torch.save(model.state_dict(),
+                       BENCH_AE_DIR / "bench_fold_c.pt")
+            np.savez(BENCH_AE_DIR / "bench_fold_c_norm.npz",
+                     band_mean=mean, band_std=std, threshold=thresh,
+                     threshold_s4=local)
 
 
 if __name__ == "__main__":

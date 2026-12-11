@@ -3,10 +3,10 @@
 # Author: Francesco Giuseppe Gillio
 # ===========================================================================
 
-from pathlib import Path
-
 import numpy as np
 from scipy import signal
+
+from paths import COMMON_DIR
 
 FS_HZ = 200000          # [Hz] ADC rate, as in S06-S11
 BLOCK_SIZE = 2048       # DMA block (10.24 ms)
@@ -29,8 +29,7 @@ LOG_FLOOR = 1e-6
 
 HANN = 0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(FRAME) / FRAME)
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-HEADER_PATH = SCRIPT_DIR / "front_end.h"
+HEADER_PATH = COMMON_DIR / "front_end.h"
 
 
 # ------------------------------

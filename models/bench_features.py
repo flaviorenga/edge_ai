@@ -8,11 +8,9 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from front_end import (FRAME, FS_OUT_HZ, HOP, LOG_FLOOR, SCRIPT_DIR, log_mel,
-                       mel_matrix)
+from front_end import FRAME, FS_OUT_HZ, HOP, LOG_FLOOR, log_mel, mel_matrix
+from paths import BENCH_FEATURES_DIR, BENCH_RAW_DIR
 
-DATA_DIR = SCRIPT_DIR / "data" / "s12"
-OUT_DIR = SCRIPT_DIR / "data" / "bench"
 SESSIONS = ("s1", "s2", "s3", "s4")
 KINDS = ("background", "normal", "intake", "medium", "tape")
 SAMPLE_SCALE = 4.0          # WAV int16 = 4 x ADC code
@@ -81,11 +79,11 @@ def keep_mask(
 def main() -> None:
 
     weights = mel_matrix()
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    BENCH_FEATURES_DIR.mkdir(parents=True, exist_ok=True)
     check = None
     for session in SESSIONS:
         for kind in KINDS:
-            folders = sorted(DATA_DIR.glob(f"s12_*_{session}_{kind}"))
+            folders = sorted(BENCH_RAW_DIR.glob(f"s12_*_{session}_{kind}"))
             if len(folders) != 1:
                 print(f"skip  | {session}_{kind} | {len(folders)} folders",
                       flush=True)
@@ -97,7 +95,7 @@ def main() -> None:
             image = mel_fast(samples, weights)
             spans = note_read(folders[0] / "note.txt")
             keep = keep_mask(image.shape[1], spans)
-            np.savez(OUT_DIR / f"{session}_{kind}.npz", mel=image,
+            np.savez(BENCH_FEATURES_DIR / f"{session}_{kind}.npz", mel=image,
                      keep=keep)
             if check is None:
                 # NOTE: first file -> batch math vs front_end.log_mel

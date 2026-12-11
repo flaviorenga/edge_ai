@@ -5,7 +5,6 @@
 
 import sys
 import time
-from pathlib import Path
 
 import numpy as np
 import torch
@@ -13,6 +12,7 @@ from sklearn.metrics import roc_auc_score
 from torch import nn
 
 from front_end import MEL_BANDS
+from paths import DCASE_AE_DIR, DCASE_FEATURES_DIR
 
 CONTEXT = 5                 # Mel frames per input (DCASE baseline)
 INPUT_SIZE = MEL_BANDS * CONTEXT
@@ -25,10 +25,6 @@ VAL_SHARE = 0.1             # train clips kept out for the val loss
 MAX_FPR = 0.1               # pAUC range (DCASE)
 SEED = 0
 STD_FLOOR = 1e-3            # guard of the band std
-
-SCRIPT_DIR = Path(__file__).resolve().parent
-DCASE_DIR = SCRIPT_DIR / "data" / "dcase24"
-AE_DIR = SCRIPT_DIR / "data" / "dcase_ae"
 
 
 class AutoEncoder(nn.Module):
@@ -125,7 +121,7 @@ def main() -> None:
     torch.manual_seed(SEED)
     rng = np.random.default_rng(SEED)
     device = device_pick()
-    data = np.load(DCASE_DIR / f"{machine}_logmel.npz")
+    data = np.load(DCASE_FEATURES_DIR / f"{machine}_logmel.npz")
     images = data["images"]
     split = data["split"]
 
@@ -183,12 +179,12 @@ def main() -> None:
           f" {auc_target:5.2f} % | pauc {pauc:5.2f} %", flush=True)
 
     # NOTE: weights in .pt, band constants and scores in .npz
-    AE_DIR.mkdir(parents=True, exist_ok=True)
-    weights_path = AE_DIR / f"ae_{machine}.pt"
+    DCASE_AE_DIR.mkdir(parents=True, exist_ok=True)
+    weights_path = DCASE_AE_DIR / f"ae_{machine}.pt"
     torch.save(model.state_dict(), weights_path)
-    np.savez(AE_DIR / f"ae_{machine}_norm.npz", band_mean=band_mean,
-             band_std=band_std, val_scores=clip_scores(model, val),
-             test_scores=scores)
+    np.savez(DCASE_AE_DIR / f"ae_{machine}_norm.npz",
+             band_mean=band_mean, band_std=band_std,
+             val_scores=clip_scores(model, val), test_scores=scores)
     print(f"file  | {weights_path.name}"
           f" | {weights_path.stat().st_size / 1e3:.0f} kB"
           f" | ae_{machine}_norm.npz", flush=True)

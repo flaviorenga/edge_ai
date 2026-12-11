@@ -14,8 +14,8 @@ from onnxruntime.quantization import (CalibrationDataReader, CalibrationMethod,
                                       QuantFormat, QuantType, quantize_static)
 from torch import nn
 
-from ae_train import (AE_DIR, CONTEXT, DCASE_DIR, INPUT_SIZE, SEED,
-                      AutoEncoder, dcase_metrics)
+from ae_train import CONTEXT, INPUT_SIZE, SEED, AutoEncoder, dcase_metrics
+from paths import DCASE_AE_DIR, DCASE_FEATURES_DIR
 
 OPSET = 13                  # ST Edge AI Core reads ONNX opset 7-13 safely
 CALIB_ROWS = 2000           # windows for the int8 range of each tensor
@@ -132,16 +132,16 @@ def main() -> None:
     machine = sys.argv[1] if len(sys.argv) > 1 else "fan"
     rng = np.random.default_rng(SEED)
     model = AutoEncoder()
-    model.load_state_dict(torch.load(AE_DIR / f"ae_{machine}.pt"))
+    model.load_state_dict(torch.load(DCASE_AE_DIR / f"ae_{machine}.pt"))
     model.eval()
-    norm = np.load(AE_DIR / f"ae_{machine}_norm.npz")
-    data = np.load(DCASE_DIR / f"{machine}_logmel.npz")
+    norm = np.load(DCASE_AE_DIR / f"ae_{machine}_norm.npz")
+    data = np.load(DCASE_FEATURES_DIR / f"{machine}_logmel.npz")
     scaled = ((data["images"] - norm["band_mean"][None, :, None])
               / norm["band_std"][None, :, None])
     split = data["split"]
 
     # NOTE: float ONNX, then check it against PyTorch on random windows
-    float_path = AE_DIR / f"ae_{machine}_float.onnx"
+    float_path = DCASE_AE_DIR / f"ae_{machine}_float.onnx"
     onnx.save(graph_build(layers_fold(model)), float_path)
     train = scaled[split == "train"]
     picks = rng.integers(0, len(train), CALIB_ROWS)
@@ -158,7 +158,7 @@ def main() -> None:
 
     # NOTE: int8 QDQ as ST suggests -> per channel symmetric int8
     #       weights, asymmetric int8 activations, MinMax ranges
-    int8_path = AE_DIR / f"ae_{machine}_int8.onnx"
+    int8_path = DCASE_AE_DIR / f"ae_{machine}_int8.onnx"
     quantize_static(str(float_path), str(int8_path), WindowReader(rows),
                     quant_format=QuantFormat.QDQ, per_channel=True,
                     weight_type=QuantType.QInt8,

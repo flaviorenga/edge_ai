@@ -11,14 +11,16 @@ from pathlib import Path
 
 import serial
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPT_DIR.parents[1] / "models"))
+
+from paths import S13_LOG_DIR
+
 BAUD = 921600               # [Bd] USART2 of the board
 RUN_SEC = 20.0              # [s] default length of the read
 TAGS = ("S13", "TEST", "AE", "CYC")
 RESET_CMD = ["STM32_Programmer_CLI", "-c", "port=SWD", "-rst"]
 STAGES = ("conv", "fir", "frame", "fft", "mel", "push")
-
-SCRIPT_DIR = Path(__file__).resolve().parent
-LOG_DIR = SCRIPT_DIR.parent.parent / "models" / "data" / "s13"
 
 
 def board_reset() -> bool:
@@ -30,10 +32,10 @@ def board_reset() -> bool:
 
 def main() -> None:
 
-    # NOTE: python s13_mon.py [seconds]
+    # NOTE: python s13_monitor.py [seconds]
     run_sec = float(sys.argv[1]) if len(sys.argv) > 1 else RUN_SEC
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    log_path = LOG_DIR / time.strftime("mon_%Y%m%d_%H%M%S.txt")
+    S13_LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = S13_LOG_DIR / time.strftime("mon_%Y%m%d_%H%M%S.txt")
     port = serial.Serial(glob.glob("/dev/cu.usbmodem*")[0], BAUD,
                          timeout=1)
     port.reset_input_buffer()

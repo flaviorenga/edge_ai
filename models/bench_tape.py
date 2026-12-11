@@ -10,9 +10,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import soundfile
 
-from bench_check import FRAMES, INK, MM, PILOT_DIR, SAMPLE_SCALE, nature_style
+from bench_check import FRAMES, INK, MM, SAMPLE_SCALE, nature_style
 from front_end import (FS_OUT_HZ, HOP, MEL_BANDS, PATCH_FRAMES, log_mel,
                        mel_matrix)
+from paths import BENCH_PILOT_DIR
 
 SPEEDS = ("low", "med", "high")
 FRAME_COLORS = {512: "#0072B2", 1024: "#E69F00"}
@@ -133,7 +134,7 @@ def main() -> None:
 
     # NOTE: python bench_tape.py [folder with the fan_* sessions]
     #       normal = last fan_<speed> (after the tape), control = first one
-    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else PILOT_DIR
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else BENCH_PILOT_DIR
     deltas = {}
     results = {}
     for speed in SPEEDS:

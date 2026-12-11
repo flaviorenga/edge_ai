@@ -10,9 +10,9 @@ import numpy as np
 import soundfile as sf
 from scipy import signal
 
-from front_end import FS_OUT_HZ, SCRIPT_DIR, log_mel, mel_matrix
+from front_end import FS_OUT_HZ, log_mel, mel_matrix
+from paths import BENCH_RAW_DIR
 
-DATA_DIR = SCRIPT_DIR / "data" / "s12"
 SAMPLE_SCALE = 4.0          # WAV int16 = 4 x ADC code
 SKIP_SEC = 15.0             # [s] fan start after the recorder starts
 SEG_SEC = 60.0              # [s] length of each checked segment
@@ -41,7 +41,7 @@ def wav_read(
 
     # NOTE: one folder per recording -> s12_<stamp>_<session>_<kind>
     #       need False -> None when the recording does not exist
-    folders = sorted(DATA_DIR.glob(f"s12_*_{session}_{kind}"))
+    folders = sorted(BENCH_RAW_DIR.glob(f"s12_*_{session}_{kind}"))
     if not folders and not need:
         return None
     if len(folders) != 1:

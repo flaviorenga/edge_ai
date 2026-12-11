@@ -8,8 +8,10 @@ import sys
 import numpy as np
 import onnxruntime as ort
 
-from ae_train import AE_DIR, CONTEXT, DCASE_DIR, INPUT_SIZE
-from front_end import MEL_BANDS, SCRIPT_DIR, c_array
+from ae_train import CONTEXT, INPUT_SIZE
+from front_end import MEL_BANDS, c_array
+from paths import (BENCH_AE_DIR, BENCH_FEATURES_DIR, DCASE_AE_DIR,
+                   DCASE_FEATURES_DIR, S13_INC_DIR)
 
 ROW = 0                     # window of the validate file for test 1
 CLIP = 0                    # DCASE test clip for test 2 (dcase mode)
@@ -18,11 +20,8 @@ ALARM_PCT = 99.0            # board threshold = percentile (bench mode)
 SEC_WINDOWS = 98            # windows per decision (~1 s, as on the board)
 SESSIONS = ("s1", "s2", "s3", "s4")
 
-INC_DIR = (SCRIPT_DIR.parent / "firmware" / "s13_ADC_mic_DMA_FIR_AE"
-           / "Core" / "Inc")
-NORM_PATH = INC_DIR / "ae_norm.h"
-TEST_PATH = INC_DIR / "ae_test_vector.h"
-BENCH_DIR = SCRIPT_DIR / "data" / "bench"
+NORM_PATH = S13_INC_DIR / "ae_norm.h"
+TEST_PATH = S13_INC_DIR / "ae_test_vector.h"
 
 
 def norm_write(
@@ -103,7 +102,7 @@ def board_threshold(
     #       model the board runs -> ALARM_PCT percentile
     seconds = []
     for name in SESSIONS:
-        data = np.load(BENCH_DIR / f"{name}_normal.npz")
+        data = np.load(BENCH_FEATURES_DIR / f"{name}_normal.npz")
         frames = ((data["mel"].T - mean) / std).astype(np.float32)
         valid = np.lib.stride_tricks.sliding_window_view(
             data["keep"], CONTEXT).all(axis=1)
@@ -122,13 +121,13 @@ def main() -> None:
     # NOTE: python ae_vector.py [dcase | bench], default dcase
     mode = sys.argv[1] if len(sys.argv) > 1 else "dcase"
     if mode == "bench":
-        model_path = BENCH_DIR / "bench_ae_int8.onnx"
-        norm = np.load(BENCH_DIR / "bench_ae_norm.npz")
-        val_path = BENCH_DIR / "bench_ae_val.npz"
+        model_path = BENCH_AE_DIR / "bench_ae_int8.onnx"
+        norm = np.load(BENCH_AE_DIR / "bench_ae_norm.npz")
+        val_path = BENCH_AE_DIR / "bench_ae_val.npz"
     else:
-        model_path = AE_DIR / "ae_fan_int8.onnx"
-        norm = np.load(AE_DIR / "ae_fan_norm.npz")
-        val_path = AE_DIR / "ae_fan_val.npz"
+        model_path = DCASE_AE_DIR / "ae_fan_int8.onnx"
+        norm = np.load(DCASE_AE_DIR / "ae_fan_norm.npz")
+        val_path = DCASE_AE_DIR / "ae_fan_val.npz"
     session = ort.InferenceSession(str(model_path))
     mean = norm["band_mean"].astype(np.float32).reshape(-1)
     std = norm["band_std"].astype(np.float32).reshape(-1)
@@ -144,14 +143,14 @@ def main() -> None:
     # NOTE: test 2 -> raw frames, float32 scale as on the board, then
     #       windows frame after frame with step 1, as in training
     if mode == "bench":
-        data = np.load(BENCH_DIR / "s4_normal.npz")
+        data = np.load(BENCH_FEATURES_DIR / "s4_normal.npz")
         keep = data["keep"]
         start = next(t for t in range(len(keep) - FRAMES)
                      if keep[t:t + FRAMES].all())
         mel = data["mel"][:, start:start + FRAMES].T.astype(np.float32)
         label = f"s4_normal frame {start}"
     else:
-        data = np.load(DCASE_DIR / "fan_logmel.npz")
+        data = np.load(DCASE_FEATURES_DIR / "fan_logmel.npz")
         picks = np.flatnonzero(data["split"] == "test")
         mel = data["images"][picks[CLIP], :, :FRAMES].T.astype(np.float32)
         label = f"clip {CLIP} {data['label'][picks[CLIP]]}"

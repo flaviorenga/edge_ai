@@ -14,6 +14,11 @@ import numpy as np
 import serial
 import soundfile
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPT_DIR.parents[1] / "models"))
+
+from paths import BENCH_RAW_DIR
+
 BAUD = 921600
 FS_HZ = 25000
 HOP = 256
@@ -29,8 +34,6 @@ REPORT_PERIOD_SEC = 1.0
 READ_TIMEOUT_SEC = 0.1
 FLUSH_SEC = 0.5           # [s] read and drop after the port opens
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-DATA_DIR = SCRIPT_DIR.parents[1] / "models" / "data" / "s12"
 PACKET_DTYPE = np.dtype([("id", "<u4"), ("t", "<f8"), ("cycles", "<u4"),
                          ("clips", "<u4")])
 
@@ -106,13 +109,13 @@ def packet_store(
 
 def main() -> None:
 
-    # NOTE: python s12_rec.py <label> [minutes, 0 = until Ctrl+C]
+    # NOTE: python s12_recorder.py <label> [minutes, 0 = until Ctrl+C]
     label = sys.argv[1] if len(sys.argv) > 1 else "test"
     minutes = float(sys.argv[2]) if len(sys.argv) > 2 else 0.0
     port_name = port_find()
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    session_dir = DATA_DIR / f"s12_{stamp}_{label}"
+    session_dir = BENCH_RAW_DIR / f"s12_{stamp}_{label}"
     session_dir.mkdir(parents=True)
     meta = {
         "device": "S12", "label": label, "start": stamp, "fs_hz": FS_HZ,

@@ -74,7 +74,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined include paths
     Middlewares/Third_Party/CMSIS-DSP/Include
     Middlewares/Third_Party/CMSIS-DSP/PrivateInclude
-    ${CMAKE_SOURCE_DIR}/../../models
+    ${CMAKE_SOURCE_DIR}/../common
 )
 
 # Add project symbols (macros)

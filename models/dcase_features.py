@@ -11,13 +11,11 @@ import soundfile
 from scipy import signal
 
 from front_end import FS_OUT_HZ, LOG_FLOOR, MEL_BANDS, log_mel, mel_matrix
+from paths import DCASE_FEATURES_DIR, DCASE_RAW_DIR
 
 DCASE_FS_HZ = 16000         # [Hz] rate of the DCASE clips
 SAMPLE_SCALE = 4.0          # 4 LSB = 1 ADC code, as in the s12 WAV files
 FLOOR_MARGIN = 3.0          # values below ln(LOG_FLOOR) + this -> floor
-
-SCRIPT_DIR = Path(__file__).resolve().parent
-DCASE_DIR = SCRIPT_DIR / "data" / "dcase24"
 
 
 def clip_image(
@@ -40,9 +38,9 @@ def main() -> None:
 
     # NOTE: python dcase_features.py [machine, default fan]
     machine = sys.argv[1] if len(sys.argv) > 1 else "fan"
-    files = sorted((DCASE_DIR / machine).rglob("*.wav"))
+    files = sorted((DCASE_RAW_DIR / machine).rglob("*.wav"))
     if not files:
-        sys.exit(f"data  | no wav in {DCASE_DIR / machine}")
+        sys.exit(f"data  | no wav in {DCASE_RAW_DIR / machine}")
     weights = mel_matrix()
 
     images = []
@@ -59,7 +57,8 @@ def main() -> None:
             print(f"clip  | {count:4d} / {len(files)}", flush=True)
 
     images = np.stack(images)
-    target = DCASE_DIR / f"{machine}_logmel.npz"
+    DCASE_FEATURES_DIR.mkdir(parents=True, exist_ok=True)
+    target = DCASE_FEATURES_DIR / f"{machine}_logmel.npz"
     np.savez(target, images=images,
              **{key: np.array(value) for key, value in tags.items()})
 

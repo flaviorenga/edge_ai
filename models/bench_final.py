@@ -14,7 +14,7 @@ from ae_export import CALIB_ROWS, WindowReader, graph_build, layers_fold
 from ae_train import CONTEXT, SEED
 from bench_folds import (ALARM_PCT, SEC_WINDOWS, model_train, record_load,
                          record_seconds, window_valid)
-from bench_features import OUT_DIR
+from paths import BENCH_AE_DIR
 
 SESSIONS = ("s1", "s2", "s3", "s4")
 CHECK_SECONDS = 200         # clean train seconds for the int8 check
@@ -37,7 +37,7 @@ def main() -> None:
 
     rng = np.random.default_rng(SEED)
 
-    # NOTE: final model -> every home session plus the Munich one
+    # NOTE: final model -> every Site A session plus the Site B one
     loaded = [record_load(s, "normal") for s in SESSIONS]
     clean = np.concatenate([f[k] for f, k in loaded])
     mean = clean.mean(axis=0)
@@ -59,13 +59,14 @@ def main() -> None:
     thresh = float(np.percentile(seconds, ALARM_PCT))
     print(f"thr   | final | {ALARM_PCT:.0f}th pct of {len(seconds)} train"
           f" seconds | {thresh:.4f}", flush=True)
-    torch.save(model.state_dict(), OUT_DIR / "bench_ae.pt")
-    np.savez(OUT_DIR / "bench_ae_norm.npz", band_mean=mean, band_std=std,
+    BENCH_AE_DIR.mkdir(parents=True, exist_ok=True)
+    torch.save(model.state_dict(), BENCH_AE_DIR / "bench_ae.pt")
+    np.savez(BENCH_AE_DIR / "bench_ae_norm.npz", band_mean=mean, band_std=std,
              threshold=thresh)
 
     # NOTE: float ONNX, then int8 QDQ calibrated on board windows
-    float_path = OUT_DIR / "bench_ae_float.onnx"
-    int8_path = OUT_DIR / "bench_ae_int8.onnx"
+    float_path = BENCH_AE_DIR / "bench_ae_float.onnx"
+    int8_path = BENCH_AE_DIR / "bench_ae_int8.onnx"
     onnx.save(graph_build(layers_fold(model)), float_path)
     picks = rng.choice(starts, CALIB_ROWS, replace=False)
     rows = np.stack([scaled[p:p + CONTEXT].reshape(-1) for p in picks])
@@ -115,7 +116,7 @@ def main() -> None:
         for p in rng.choice(good, VAL_ROWS, replace=False):
             val.append(((frames[p:p + CONTEXT] - mean) / std).reshape(-1))
     val = np.stack(val).astype(np.float32)
-    np.savez(OUT_DIR / "bench_ae_val.npz", m_inputs_1=val)
+    np.savez(BENCH_AE_DIR / "bench_ae_val.npz", m_inputs_1=val)
     print(f"val   | bench_ae_val.npz | {val.shape} | in {val.min():+.2f}"
           f" .. {val.max():+.2f}", flush=True)
 

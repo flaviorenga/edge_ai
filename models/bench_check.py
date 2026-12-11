@@ -12,6 +12,7 @@ import soundfile
 from scipy import signal
 
 from front_end import FS_OUT_HZ, HOP, PATCH_FRAMES, log_mel, mel_matrix
+from paths import BENCH_PILOT_DIR
 
 SAMPLE_SCALE = 4.0          # 4 LSB = 1 ADC code
 LEVEL_SEC = 1.0             # [s] window of one level value
@@ -26,9 +27,6 @@ SPEED_COLORS = {"off": "#9a9a9a", "low": "#9ecae1", "med": "#4292c6",
                 "high": "#08519c"}
 INK = "#222222"
 MM = 1.0 / 25.4
-
-SCRIPT_DIR = Path(__file__).resolve().parent
-PILOT_DIR = SCRIPT_DIR / "data" / "s12" / "pilot"
 
 
 def nature_style() -> None:
@@ -176,7 +174,7 @@ def figure_draw(
 def main() -> None:
 
     # NOTE: python bench_check.py [folder with the fan_* sessions]
-    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else PILOT_DIR
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else BENCH_PILOT_DIR
     codes = {speed: session_load(folder, speed) for speed in SPEEDS}
     print(f"data  | {folder.name} | sessions {len(codes)}"
           f" | {len(codes['off']) / FS_OUT_HZ:.0f} s each", flush=True)

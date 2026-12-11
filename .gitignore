@@ -23,7 +23,10 @@ __pycache__/
 
 data/**
 !data/**/
-!data/**/.gitkeep
+!data/README.md
+!data/MANIFEST.sha256
+!data/artifacts/fcae_bench_fan/bench_ae_int8.onnx
+!data/artifacts/fcae_bench_fan/bench_ae_norm.npz
 
 *.full
 *.bak
@@ -31,4 +34,3 @@ data/**
 tools/**/data/
 
 firmware/s10_STOP2_RTC_mic_FFT_WiFi/WiFi/wifi_config.h
-models/data/

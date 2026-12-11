@@ -11,12 +11,12 @@
 
 ---
 
-# STWIN.box Acoustic Node · S00–S11
+# STWIN.box Acoustic Node · S00–S13
 
 
 | System | Board | Probe | ST Tools | Python |
 | :--- | :--- | :--- | :--- | :--- |
-| macOS 15.5 <br> <sub> **Apple Silicon** </sub> | STEVAL-STWINBX1 <br> <sub> **STM32U585AI** </sub> | STLINK-V3MINIE <br> <sub> **CN4 connector** </sub> | CubeProgrammer 2.23.0 · CubeMX 6.18.1 <br> <sub> **FW_U5 V1.9.0 · X-CUBE-BLE2 3.3.0** </sub> | 3.11 <br> <sub> **conda `gemmate`** </sub> |
+| macOS 15.5 <br> <sub> **Apple Silicon** </sub> | STEVAL-STWINBX1 <br> <sub> **STM32U585AI** </sub> | STLINK-V3MINIE <br> <sub> **CN4 connector** </sub> | CubeProgrammer 2.23.0 · CubeMX 6.18.1 <br> <sub> **FW_U5 V1.9.0 · X-CUBE-BLE2 3.3.0 · ST Edge AI Core 4.1.0** </sub> | 3.11 <br> <sub> **conda `gemmate` · `sentinel`** </sub> |
 
 
 | Program | What It Does | Output |
@@ -33,9 +33,21 @@
 | S09 | S08 + Bluetooth: result to the Mac by BLE advertisement | UART 921600 + BLE |
 | S10 | S08 + Wi-Fi: result to the Mac by UDP | UART 921600 + Wi-Fi |
 | S11 | S09 + raw stream: 2048-sample blocks to the Mac over a BLE connection; one flag picks the S09 mode | UART 921600 + BLE + graphic monitor |
+| S12 | Serial recorder: ADC + DMA, FIR and decimation to 25 kHz, 256-sample blocks to the Mac | UART 921600 + WAV on the Mac |
+| S13 | S12 + log-Mel and int8 autoencoder (FC-AE) on board: anomaly score and alarm each second | UART 921600 + text monitor |
 
 
-> **NOTE:** *Section 0 runs only once per Mac. Each section S00–S11 stands alone: **Terminal 1** builds and flashes, **Terminal 2** opens the monitor.*
+| Folder | What It Holds |
+| :--- | :--- |
+| `firmware/` | S00–S13 CubeMX projects; `common/front_end.h` for S12 and S13 |
+| `models/` | Python of the Mac for S12–S13: front-end, features, FC-AE fit, ONNX export, C headers; every path in `paths.py` |
+| `tools/` | Mac monitors and recorders, one folder per program |
+| `data/` | Datasets, features, models and logs, outside GitHub except `README.md`, `MANIFEST.sha256` and the model on the board: see [`data/README.md`](data/README.md) |
+| `docs/` | Datasheets and reports |
+| `environment.yml` | Conda `sentinel` (S12–S13); conda `gemmate` (S00–S11) in `tools/environment.yml` |
+
+
+> **NOTE:** *Section 0 runs only once per Mac. Each section S00–S13 stands alone: **Terminal 1** builds and flashes, **Terminal 2** opens the monitor.*
 
 
 ### 0. Mac Setup (Only Once)
@@ -96,6 +108,16 @@ python -c "import serial, numpy, matplotlib, bleak; print('ok')"
 ```
 
 
+```bash
+cd "$HOME/Gemmate/gemmate-stwinbox"
+conda env create -f environment.yml
+conda activate sentinel
+python -c "import serial, numpy, scipy, soundfile, torch, onnx, onnxruntime, sklearn; print('ok')"
+```
+
+> **NOTE:** *conda `gemmate` serves S00–S11, conda `sentinel` serves S12–S13. The data of S12–S13 stay outside GitHub: [`data/README.md`](data/README.md) lists each folder and its source.*
+
+
 #### 0.4 VS Code with STM32 Profile
 
 
@@ -132,6 +154,17 @@ ls "$HOME/STM32Cube/Repository/Packs/STMicroelectronics/X-CUBE-BLE2"
 - board out of its case, with microphone **M1** free;
 - STLINK-V3MINIE probe on connector **CN4** (flat cable), probe USB-C to the Mac;
 - board USB-C for power.
+
+
+#### 0.8 ST Edge AI Core (Only to Generate the S13 Network Again)
+
+
+> **NOTE:** *from st.com, ST Edge AI Core **4.1.0** with its CLI `stedgeai` in the PATH. The C code of the network is already in `firmware/s13_ADC_mic_DMA_FIR_AE/AI/`: the build works without it.*
+
+
+```bash
+stedgeai --version
+```
 
 
 ### S00 · `s00_GPIO_blink`
@@ -730,5 +763,143 @@ STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s11_STOP2_RTC_mic_F
 ```
 
 > **NOTE:** *the first block turns on the S09 mode (`ULP 1`, one `wake … | ble 00` line every 10.0 s), the second restores `main.c` and the stream mode. In this mode the S09 BLE monitor (`tools/s09_python_monitor/s09_ble_monitor.py`) reads the board with the same values as Terminal 2. Power cycle after each flash.*
+
+
+### S12 · `s12_ADC_mic_DMA_FIR_UART_rec`
+
+Serial recorder: ADC1 at 200 kHz with TIM6 and DMA, FIR low-pass of 86 taps and decimation by 8 to 25 kHz (`firmware/common/front_end.h`, from `models/front_end.py`); each 256-sample block goes to the Mac as a 528-byte packet at 921600 Bd. The Mac writes the WAV file, the packet index and the metadata. With `FRONT_END_TEST = 1` the board also sends its log-Mel frame, for the twin check with Python.
+
+
+**Open and Configure (First Time Only)**
+
+```bash
+code --profile "STM32" "$HOME/Gemmate/gemmate-stwinbox/firmware/s12_ADC_mic_DMA_FIR_UART_rec"
+```
+
+> **NOTE:** *in VS Code: **Yes, I trust the authors** → **Debug** preset → **⇧⌘P → CMake: Configure**.*
+
+
+**Terminal 1 · Build and Flash**
+
+```bash
+FW="$HOME/Gemmate/gemmate-stwinbox/firmware/s12_ADC_mic_DMA_FIR_UART_rec"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s12_ADC_mic_DMA_FIR_UART_rec.elf" -v -rst
+```
+
+
+**Terminal 1 · Recorder**
+
+```bash
+conda activate sentinel
+python "$HOME/Gemmate/gemmate-stwinbox/tools/s12_python_recorder/s12_recorder.py" test 0.5
+```
+
+> **NOTE:** *arguments: label and minutes (`0` = until **Ctrl+C**). One line per second with `pkt/s`, `kB/s`, `lost`, `dup`, `cyc`, `clip` and `rms`, then `file | audio.wav` and `exit | total … | lost 0`. Data in `data/raw/bench_fan/s12_<date>_<time>_<label>/` (`audio.wav`, `packets.bin`, `meta.json`), outside GitHub; for a bench session the label is `<session>_<kind>` (e.g. `s5_normal`) and `note.txt` holds the hand notes `mm:ss mm:ss text`.*
+
+
+**Terminal 1 · Front-End Twin Check (`FRONT_END_TEST = 1`, Optional)**
+
+```bash
+R="$HOME/Gemmate/gemmate-stwinbox"
+FW="$R/firmware/s12_ADC_mic_DMA_FIR_UART_rec"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+sed -i '' -E 's/^(#define FRONT_END_TEST[[:space:]]+)0/\11/' "$FW/Core/Src/main.c"
+grep -n "define FRONT_END_TEST" "$FW/Core/Src/main.c"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s12_ADC_mic_DMA_FIR_UART_rec.elf" -v -rst
+conda activate sentinel
+python "$R/tools/s12_python_recorder/s12_twin.py" 30
+```
+
+```bash
+git -C "$R" checkout -- "$FW/Core/Src/main.c"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s12_ADC_mic_DMA_FIR_UART_rec.elf" -v -rst
+```
+
+> **NOTE:** *the first block turns on the Mel packets and compares 30 log-Mel frames of the board with Python: last line `sum | 30 frames | max diff … | limit 1e-03 | pass`. The second block restores `main.c` and the recorder mode.*
+
+
+### S13 · `s13_ADC_mic_DMA_FIR_AE`
+
+S12 front-end plus log-Mel on board (FFT 512, 64 Mel bands 50–8000 Hz) and the int8 autoencoder FC-AE (`AI/App`, from ST Edge AI Core): one score per window of 5 frames, the mean of 98 windows each second, alarm above the threshold `THR` of `Core/Inc/ae_norm.h`. At boot `TEST1` and `TEST2` check the network against the Mac values; `AE_VAL = 1` turns on the validation over the UART. Model on the board: `data/artifacts/fcae_bench_fan/bench_ae_int8.onnx`.
+
+
+**Open and Configure (First Time Only)**
+
+```bash
+code --profile "STM32" "$HOME/Gemmate/gemmate-stwinbox/firmware/s13_ADC_mic_DMA_FIR_AE"
+```
+
+> **NOTE:** *in VS Code: **Yes, I trust the authors** → **Debug** preset → **⇧⌘P → CMake: Configure**.*
+
+
+**Terminal 1 · Build and Flash**
+
+```bash
+FW="$HOME/Gemmate/gemmate-stwinbox/firmware/s13_ADC_mic_DMA_FIR_AE"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s13_ADC_mic_DMA_FIR_AE.elf" -v -rst
+```
+
+
+**Terminal 1 · Monitor**
+
+```bash
+conda activate sentinel
+python "$HOME/Gemmate/gemmate-stwinbox/tools/s13_python_monitor/s13_monitor.py" 20
+```
+
+> **NOTE:** *reset over SWD, then 20 s of lines: `S13 | CLOCK 128000000 Hz | … | THR …`, `TEST1`, `TEST2`, one `AE` line per second (score, load, `lost`, alarm) and `CYC` lines with the cycles of each stage; at the end `sum` and `cyc`. Log in `data/logs/s13/mon_<date>_<time>.txt`, outside GitHub.*
+
+
+**Terminal 1 · Live Session Analysis**
+
+```bash
+conda activate sentinel
+D="$HOME/Gemmate/gemmate-stwinbox/data/logs/s13"
+python "$HOME/Gemmate/gemmate-stwinbox/tools/s13_python_monitor/s13_live.py" "$D/mon_20261208_185627_s5.txt" "$D/mon_20261208_185627_s5_note.txt"
+```
+
+> **NOTE:** *the note file holds one line per phase change (`HH:MM:SS normal`, with `off`, `intake`, `medium`, `tape`) and one line per noise span (`HH:MM:SS HH:MM:SS text`). Output: alarms and median score per phase, and alarms per hour of the normal sound with and without the noise spans.*
+
+
+**Terminal 1 · Validation over the UART (`AE_VAL = 1`, Optional)**
+
+```bash
+R="$HOME/Gemmate/gemmate-stwinbox"
+FW="$R/firmware/s13_ADC_mic_DMA_FIR_AE"
+NINJA="$(find "$HOME/Library/Application Support/stm32cube/bundles" -type f -name ninja | head -1)"
+sed -i '' -E 's/^(#define AE_VAL[[:space:]]+)0/\11/' "$FW/Core/Src/main.c"
+grep -n "define AE_VAL" "$FW/Core/Src/main.c"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s13_ADC_mic_DMA_FIR_AE.elf" -v -rst
+conda activate sentinel
+python "$R/tools/s13_python_monitor/s13_validation.py"
+```
+
+```bash
+git -C "$R" checkout -- "$FW/Core/Src/main.c"
+"$NINJA" -C "$FW/build/Debug"
+STM32_Programmer_CLI -c port=SWD mode=UR -w "$FW/build/Debug/s13_ADC_mic_DMA_FIR_AE.elf" -v -rst
+```
+
+> **NOTE:** *the first block turns on the validation mode: the Mac sends the windows of `data/artifacts/fcae_bench_fan/bench_ae_val.npz` to the board and compares each output with the int8 ONNX (`diff`, `same … windows bit for bit`, `score`, `time`). The second block restores `main.c` and the live mode.*
+
+
+**Terminal 1 · C Headers from the Mac (Only for a New Model)**
+
+```bash
+conda activate sentinel
+R="$HOME/Gemmate/gemmate-stwinbox"
+python "$R/models/front_end.py"
+python "$R/models/ae_vector.py" bench
+git -C "$R" status --short firmware
+```
+
+> **NOTE:** *`front_end.py` writes `firmware/common/front_end.h`; `ae_vector.py bench` writes `Core/Inc/ae_norm.h` and `Core/Inc/ae_test_vector.h` from `data/artifacts/fcae_bench_fan/`. With the same model `git status` shows no change. The C code of the network in `AI/App` comes from ST Edge AI Core on `bench_ae_int8.onnx`.*
 
 ---
