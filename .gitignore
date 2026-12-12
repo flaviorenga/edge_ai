@@ -34,3 +34,6 @@ data/**
 tools/**/data/
 
 firmware/s10_STOP2_RTC_mic_FFT_WiFi/WiFi/wifi_config.h
+
+# NOTE: S12 firmware ready to flash for the dataset recorder
+!tools/s12_python_recorder/s12_firmware.hex
